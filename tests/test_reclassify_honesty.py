@@ -144,7 +144,7 @@ class TheCliReportsEveryRowTests(unittest.TestCase):
         """
         proc = subprocess.run(
             [PY, str(LANE / "reclassify.py"), str(LANE / "ab-results.json")],
-            capture_output=True, text=True, cwd=str(ROOT),
+            capture_output=True, text=True, encoding="utf-8", cwd=str(ROOT),
         )
         self.assertEqual(proc.returncode, 0,
                          f"reclassify exited {proc.returncode}: {proc.stderr[-500:]}")
@@ -156,7 +156,7 @@ class TheCliReportsEveryRowTests(unittest.TestCase):
         """The fix must not buy stability by dropping rows."""
         proc = subprocess.run(
             [PY, str(LANE / "reclassify.py"), str(LANE / "ab-nous-solar.json")],
-            capture_output=True, text=True, cwd=str(ROOT),
+            capture_output=True, text=True, encoding="utf-8", cwd=str(ROOT),
         )
         self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
         data = json.loads((LANE / "ab-nous-solar.json").read_text(encoding="utf-8"))
@@ -171,7 +171,7 @@ class TheCliReportsEveryRowTests(unittest.TestCase):
              str(LANE / "ab-results.json"),
              str(LANE / "ab-nous-qwen.json"),
              str(LANE / "ab-nous-solar.json")],
-            capture_output=True, text=True, cwd=str(ROOT),
+            capture_output=True, text=True, encoding="utf-8", cwd=str(ROOT),
         )
         self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
         for name in ("ab-results", "ab-nous-qwen", "ab-nous-solar"):

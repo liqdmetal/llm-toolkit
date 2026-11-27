@@ -237,7 +237,7 @@ class TestCounterArms:
 def _load_pinned(blob):
     """Materialise ``fleet_probe`` from a pinned blob, in its own name."""
     # encoding is explicit: this file's prose carries em dashes and arrows, and
-    # text=True decodes with the Windows locale (cp1252) here, which dies with
+    # text=True, encoding="utf-8" decodes with the Windows locale (cp1252) here, which dies with
     # UnicodeDecodeError on byte 0x9d inside a comment. A harness that cannot
     # read the tree it pins measures nothing.
     src = subprocess.run(

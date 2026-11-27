@@ -267,7 +267,7 @@ def _prefix_module():
     d = pathlib.Path(tempfile.mkdtemp(prefix="fleet-parked-prefix-"))
     src = subprocess.run(
         ["git", "-C", str(ROOT), "show", PREFIX_SHA + ":" + PREFIX_FILE],
-        capture_output=True, text=True, check=True).stdout
+        capture_output=True, text=True, encoding="utf-8", check=True).stdout
     (d / "fleet_probe.py").write_text(src, encoding="utf-8", newline="")
     spec = importlib.util.spec_from_file_location(
         "fleet_probe_parked_prefix", d / "fleet_probe.py")

@@ -244,7 +244,7 @@ class TheClassifierStillClassifiesTests(unittest.TestCase):
              str(LANE / "ab-nous-results.json"),
              str(LANE / "ab-nous-qwen.json"),
              str(LANE / "ab-nous-solar.json")],
-            capture_output=True, text=True, timeout=120)
+            capture_output=True, text=True, encoding="utf-8", timeout=120)
         self.assertEqual(proc.returncode, 0,
                          "reclassify exited %d on the committed result files:\n%s"
                          % (proc.returncode, proc.stderr[-600:]))

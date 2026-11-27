@@ -184,7 +184,7 @@ def _prefix_doc():
     out = subprocess.run(
         ["git", "-C", str(ROOT), "show",
          "%s:comms-lane/ROUTING.md" % PREFIX_SHA],
-        capture_output=True, text=True, check=True)
+        capture_output=True, text=True, encoding="utf-8", check=True)
     assert out.stdout, "ROUTING.md not in %s" % PREFIX_SHA
     p = d / "ROUTING.md"
     p.write_text(out.stdout, encoding="utf-8", newline="")

@@ -108,7 +108,7 @@ def _run(monkeypatch, tmp_path, capfd, *, arm):
             shape, "shape_with_usage",
             lambda task, *_a, **_kw: (_rewrite(task),
                                       dict(SPENT, expansion_x=3.13,
-                                           produced_text=True)))
+                                           produced_text=True, encoding="utf-8")))
     elif arm == "spent":
         # Paid for 362 tokens and handed back an empty string: the model ran,
         # hit its cap or refused, and produced nothing the harness could use.

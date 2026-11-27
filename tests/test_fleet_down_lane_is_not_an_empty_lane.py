@@ -273,7 +273,7 @@ def _prefix_module():
     d = pathlib.Path(tempfile.mkdtemp(prefix="fleet-down-prefix-"))
     src = subprocess.run(
         ["git", "-C", str(ROOT), "show", PREFIX_SHA + ":" + PREFIX_FILE],
-        capture_output=True, text=True, check=True).stdout
+        capture_output=True, text=True, encoding="utf-8", check=True).stdout
     (d / "fleet_probe.py").write_text(src, encoding="utf-8", newline="")
     # The pinned tree must actually BE the pre-fix tree. If a rewrite, a rebase
     # or a bad sha ever moved it onto the fixed side, every control below would

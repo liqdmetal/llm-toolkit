@@ -182,7 +182,7 @@ def _prefix_module():
     d = pathlib.Path(tempfile.mkdtemp(prefix="fleet-headline-prefix-"))
     src = subprocess.run(
         ["git", "-C", str(ROOT), "show", PREFIX_SHA + ":" + PREFIX_FILE],
-        capture_output=True, text=True, check=True).stdout
+        capture_output=True, text=True, encoding="utf-8", check=True).stdout
     assert "any_parked" not in src, (
         "PREFIX_SHA %s already carries the fix, so it is not the pre-fix tree "
         "and this control bounds nothing" % PREFIX_SHA[:12])
