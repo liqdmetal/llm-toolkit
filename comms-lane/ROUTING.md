@@ -29,7 +29,7 @@ is this file's own expensive direction.
 
 | Lane | State | Models |
 |---|---|---|
-| nous portal `127.0.0.1:8099` | UP, hosted, 0.7 s | 409 |
+| nous portal `127.0.0.1:8099` | UP, hosted, 0.7 s | not pinned here; read `/v1/models` |
 | 5090 ollama `203.0.113.10:11434` | UP, daemon idle 0/3 — **host SERVING** (q38 holds a model), so capacity NOT established | 3: `7b-qwen-q4`, `qwen2.5:7b`, `llama3.2-vision` |
 | q38 llama.cpp `203.0.113.10:8081` | UP, SERVING 1, slots unreadable (no key) | not listed by `/v1/models` |
 | 3090 ollama `203.0.113.11:11434` | UP, daemon idle 0/7 — **host SERVING** (Inkling + defiant-vision hold the card), so capacity NOT established | 7, incl. `defiant9b-abliterated:256k` |
@@ -45,10 +45,14 @@ Sensitive reasoning therefore routes to the **3090**, which holds
 `defiant9b-abliterated:256k` (what `shape.py` already defaults to). The 5090 is
 not a heretic box today; it holds small Qwen and a vision model.
 
-The latency figures live in the probe's output, not in this table. Two of them
-(`316 ms`, `410` models) were stale by this run — the same lanes measured 0.7 s
-and 409 — and a hard-coded millisecond in a policy document is a number no
-instrument reproduces once the fleet is re-probed. `tests/test_routing_lane_table_matches_roster.py`
+The latency figures live in the probe's output, not in this table. A hard-coded
+millisecond in a policy document is a number no instrument reproduces once the
+fleet is re-probed, and inventory rots the same way: MEASURED 2026-12-06, this
+table's nous cell carried `409` as the correction to a stale `410`, and the
+probe that day answered 410 again — the same count wrong in both directions
+inside one sentence's lifetime. So the cell names no total at all; the count is
+read from `/v1/models` at probe time, and
+`tests/test_routing_table_carries_no_unreproducible_count.py`
 holds the table to the roster: every measured lane needs a row, no row may name a
 lane the roster does not measure, each row must state lane STATE and not only a
 speed, and this section must name the date its figures came from.
