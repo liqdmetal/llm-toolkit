@@ -276,7 +276,12 @@ def call(task_text: str, out_path: Path) -> dict:
     reasoning = msg.get("reasoning") or ""
     finish = choice.get("finish_reason")
     usage = data.get("usage") or {}
-    completion_tokens = usage.get("completion_tokens") or 0
+    # NO ZERO-FILL, for the reason stated three lines below about
+    # prompt_tokens. `or 0` published "the response never carried a
+    # completion count" as "the completion count was measured at zero", and
+    # that fabricated 0 flowed into the wasted-token total and into _sum(),
+    # which is documented to skip absent counts.
+    completion_tokens = usage.get("completion_tokens")
     # The frontier INPUT side and the reasoning split. Both were in the response
     # this function already writes to disk, and both were dropped here -- no
     # zero-fill: an absent count is not a measured zero.
@@ -329,7 +334,12 @@ def call(task_text: str, out_path: Path) -> dict:
             "completion_tokens": completion_tokens,
             # Tokens spent to produce nothing the caller can use. This is the
             # number that makes an undersized budget visible instead of silent.
-            "wasted_completion_tokens": completion_tokens if not text else 0,
+            # Tokens spent producing nothing usable. A run that answered
+            # wasted nothing (0, measured). A run that answered NOTHING wasted
+            # an unreported amount when the lane never said how much it spent
+            # -- None, never 0.
+            "wasted_completion_tokens": (completion_tokens if not text
+                                         else 0),
             "head": content[:300]}
 
 
@@ -475,15 +485,26 @@ def main() -> int:
     # say so in tokens. Without this line a 4/4-truncated sweep and a 4/4-lane
     # outage print the same shape, and the reader is pushed to the wrong lever.
     total = len(results["runs"])
-    wasted = sum(r.get("wasted_completion_tokens") or 0 for r in results["runs"])
+    # `or 0` again: a run whose wasted count was never reported was summed
+    # as a run that wasted zero, so the total below could only ever be read
+    # as complete. Sum what was reported, and count the silent ones.
+    _wasted_vals = [r.get("wasted_completion_tokens") for r in results["runs"]
+                    if isinstance(r.get("wasted_completion_tokens"), int)]
+    wasted = sum(_wasted_vals)
+    wasted_unreported = [r for r in results["runs"]
+                         if r.get("wasted_completion_tokens") is None]
     truncated = [r for r in results["runs"] if r["status"] == "TRUNCATED"]
     empty = [r for r in results["runs"] if r["status"] == "EMPTY"]
     errors = [r for r in results["runs"] if r["status"] == "ERROR"]
-    if truncated or empty or wasted:
+    if truncated or empty or wasted or wasted_unreported:
         print(f"\ntruncated before answering: {len(truncated)}/{total} "
               f"(finish_reason=length, no content) -- raise AB_MAX_TOKENS")
         print(f"empty answers: {len(empty)}/{total} (had room, wrote nothing)")
         print(f"completion tokens spent with ZERO usable output: {wasted}")
+        if wasted_unreported:
+            print(f"  ...but {len(wasted_unreported)}/{total} non-answering "
+                  f"run(s) never reported a completion count, so {wasted} is a "
+                  f"FLOOR, not the total spent")
     if errors:
         print(f"failed calls: {len(errors)}/{total} -- the lane itself did not answer")
 
