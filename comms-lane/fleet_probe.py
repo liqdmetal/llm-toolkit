@@ -776,8 +776,30 @@ def main(argv):
                     for p in parked)
                 return " [%s -- not counted busy, not counted free]" % tasks
 
-            print("[%d] loaded local server(s) with every slot free (MEASURED "
-                  "spare capacity: %s)"
+            # THE HEADLINE AND THE BRACKET MUST MAKE THE SAME CLAIM. MEASURED
+            # 2026-12-05 against the live fleet, this line printed
+            #
+            #   [1] loaded local server(s) with every slot free (MEASURED
+            #       spare capacity: 3090-defiant 0/4, n_ctx 4096 [slot 3 holds
+            #       task 158 -- not counted busy, not counted free])
+            #
+            # -- the sentence claimed EVERY SLOT FREE in the same breath as its
+            # own bracket reported a slot holding an assigned task. The paren
+            # was written to refuse that choice; the headline made it anyway.
+            # A qualifier that contradicts the claim it qualifies is decoration,
+            # and this is the same shape as the parked note itself: the figure
+            # was right and the sentence around it was not.
+            #
+            # The claim the busy flags actually support is that no slot was
+            # COUNTED busy, so that is what the headline says wherever a spare
+            # lane carries a parked slot. "every slot free" is kept for the
+            # fleet where it is literally true: a qualifier that appears
+            # everywhere says nothing, so the clean render must not move.
+            any_parked = any(r.get("parked") for r in spare)
+            print(("[%d] loaded local server(s) with no slot counted busy "
+                   "(MEASURED spare capacity: %s)" if any_parked else
+                   "[%d] loaded local server(s) with every slot free (MEASURED "
+                   "spare capacity: %s)")
                   % (len(spare), ", ".join(
                       "%s 0/%d%s%s" % (r["lane"], r["slots"][0],
                                       _ctx_suffix(r), _park_note(r))
