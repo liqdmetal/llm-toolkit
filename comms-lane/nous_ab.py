@@ -648,6 +648,44 @@ def main() -> int:
             print(f"shaper expansion: {sum(expansions) / len(expansions):.2f}x "
                   f"the task's characters, so shaping ADDS prompt tokens to "
                   f"save completion tokens")
+        # WAS THE REWRITE USABLE, OR WAS IT CUT OFF AT THE CAP?
+        #
+        # `shape.py` computes `done_reason` and `truncated` and spells out why
+        # the field matters: a rewrite cut at the 4096-token num_predict cap
+        # "was indistinguishable from a complete one: the caller saw a shorter
+        # prompt and applied it as the finished rewrite, so the frontier model
+        # was handed a truncated instruction that looked like a deliberated
+        # one." That held INSIDE shape.py and was false one caller out, because
+        # this harness copied four of the nine usage keys and dropped all three
+        # that answer the question.
+        #
+        # MEASURED 2026-12-05: a truncated arm returns nine keys; the run record
+        # carried prompt_tokens, completion_tokens, expansion_x and basis.
+        #
+        # THREE STATES, kept apart on purpose:
+        #   truncated=True   the rewrite WAS cut -- the shaped arm's result is
+        #                    not a shaped prompt, so any delta below cannot be
+        #                    read as a shaping effect
+        #   truncated=False  the shaper said it finished on its own
+        #   absent (None)    the server reported no done_reason, so nobody can
+        #                    say -- which is NOT the same as "complete"
+        cut = [r for r in sh_disp if r.get("shaper_truncated") is True]
+        unstated = [r for r in sh_disp
+                    if r.get("shaper_truncated") is None
+                    and r.get("shaper_usage_basis") == "measured"]
+        if cut:
+            print(
+                f"\nshaper rewrites CUT AT THE CAP: {len(cut)}/{len(sh_disp)} "
+                f"dispatch(es) hit num_predict "
+                f"({cut[0].get('shaper_done_reason')!r}) -- the frontier " 
+                f"model was sent a truncated instruction as if it were a "
+                f"deliberated one, so the shaped arm is not a shaped "
+                f"prompt and any delta below cannot be read as a shaping "
+                f"effect")
+        if unstated:
+            print(f"shaper completion UNSTATED: {len(unstated)}/{len(sh_disp)} "
+                  f"dispatch(es) reported no done_reason -- whether the "
+                  f"rewrite was cut is unknown, not answered complete")
     # WHERE THE WORK WENT. `endpoint` was written into every result file and
     # read NOWHERE in this repo, so the summary named the model and never the
     # lane. Measured 2026-11-28 over the four saved A/B files on disk: 13 runs,
