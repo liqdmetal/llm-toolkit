@@ -699,11 +699,53 @@ def probe_all(lanes=LANES, timeout=TIMEOUT):
             for label, url, kind in lanes]
 
 
+def _annotate_hosts(rows):
+    """Attach the MACHINE each local lane lives on to the row itself.
+
+    The rendered report has carried machine attribution since 2026-11-26, and
+    ``test_fleet_host_capacity.py`` pins that it corrects the lane count down
+    to the machine count. ``--json`` -- the surface a ROUTER reads, not a
+    human -- carried none of it: no row named its host, so a consumer had to
+    re-derive one from ``url``, and ``url`` is the DAEMON.
+
+    MEASURED 2026-12-05 against the live fleet: re-deriving from ``url`` split
+    the 3090 into two machines -- ``203.0.113.11`` for its ollama daemon and
+    ``127.0.0.1`` for the Inkling and defiant-vision TUNNELS that reach the
+    same card -- so the fleet read as 3 machines instead of 2, and the idle
+    ollama daemon beside two serving servers read as idle capacity on a free
+    host. That is the expensive direction: a router dispatches onto a busy
+    GPU, which is the reading this tool exists to prevent in prose and was
+    still publishing in machine form.
+
+    ``host_serving`` is a property of the MACHINE, so it is stated even on a
+    row whose own daemon is idle -- that is the whole point of the field. A
+    hosted portal runs somewhere we cannot name, so its ``host`` is ``None``
+    rather than a loopback address: naming one would count a bill as a
+    machine. Absent is not zero here either -- ``None`` means "no machine
+    claim", never "machine 0".
+    """
+    by_host, _free, shared, _unread = host_capacity(rows)
+    serving_hosts = {h for h, lanes in by_host.items()
+                     if any(x["serving"] for x in lanes)}
+    idle_on_busy = set(shared)
+    for r in rows:
+        if r.get("kind") in HOSTED_KINDS:
+            r["host"] = None
+            r["host_serving"] = None
+            r["idle_daemon_on_serving_host"] = None
+            continue
+        host = _host_of(r["url"])
+        r["host"] = host
+        r["host_serving"] = host in serving_hosts
+        r["idle_daemon_on_serving_host"] = r["lane"] in idle_on_busy
+    return rows
+
+
 def main(argv):
     as_json = "--json" in argv
     rows = probe_all()
     if as_json:
-        print(json.dumps(rows, indent=2))
+        print(json.dumps(_annotate_hosts(rows), indent=2))
         return 0
     width = max(len(r["lane"]) for r in rows)
     for r in rows:
