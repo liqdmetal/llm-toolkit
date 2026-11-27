@@ -392,7 +392,31 @@ def main() -> int:
                      shaper_prompt_tokens=shaper_usage.get("prompt_tokens"),
                      shaper_completion_tokens=shaper_usage.get("completion_tokens"),
                      shaper_expansion_x=shaper_usage.get("expansion_x"),
-                     shaper_usage_basis=shaper_usage.get("basis"))
+                     shaper_usage_basis=shaper_usage.get("basis"),
+                     # THE THREE FIELDS THAT SAY WHETHER THE REWRITE IS USABLE.
+                     # `shape_with_usage()` computes all three and this harness
+                     # dropped all three, so a rewrite cut at the 4096-token
+                     # num_predict cap was stored indistinguishably from a
+                     # complete one -- and the shaped arm then sent it to the
+                     # frontier model as a deliberated instruction.
+                     #
+                     # MEASURED 2026-12-05 by driving shape_with_usage()'s own
+                     # contract: a truncated arm returns
+                     #   {"prompt_tokens":237,"completion_tokens":4096,
+                     #    "expansion_x":3.13,"basis":"measured",
+                     #    "produced_text":true,"done_reason":"length",
+                     #    "truncated":true}
+                     # and this record carried exactly four of those nine keys.
+                     # DROPPED: done_reason, truncated, produced_text.
+                     #
+                     # An ABSENT value stays absent (None), never False: an
+                     # older server that strips done_reason cannot answer the
+                     # question, which is different from answering "complete".
+                     # `shape.py` already made that distinction and it is lost
+                     # the moment the field is defaulted here.
+                     shaper_done_reason=shaper_usage.get("done_reason"),
+                     shaper_truncated=shaper_usage.get("truncated"),
+                     shaper_produced_text=shaper_usage.get("produced_text"))
             results["runs"].append(r)
             print(f"[{task['name']}/{cond}] {r['status']} "
                   f"finish={r.get('finish')} wall={r['wall_s']}s "
