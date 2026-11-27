@@ -378,6 +378,43 @@ def read_slot_detail(base_url, kind, timeout=TIMEOUT, key=None):
 #: The smallest context any slot offers, or None when the server stated none.
 #: Named so the render path has one place to ask instead of reading the row key
 #: ad hoc in three of them.
+def _park_note(row):
+    """` [slot N holds task M -- not counted busy, not counted free]`, or "".
+
+    Hoisted to module level on 2026-12-05. It was a closure inside the spare-
+    capacity branch, which meant the PARTIAL branch three lines below it could
+    not call it and quietly used arithmetic instead. A qualifier that only one
+    of two adjacent claims is allowed to consult is not a shared fact; it is a
+    paragraph. The partial line's defect below is exactly what that scoping
+    bought.
+    """
+    parked = row.get("parked")
+    if not parked:
+        return ""
+    tasks = ", ".join(
+        "slot %s holds task %s" % (p.get("slot"), p.get("id_task"))
+        for p in parked)
+    return " [%s -- not counted busy, not counted free]" % tasks
+
+
+def _free_slots(row):
+    """Slots that are neither counted busy nor PARKED, or None if unread.
+
+    The one place the free figure is computed, so the arithmetic cannot drift
+    away from the qualifier again. `parked` slots are subtracted because a slot
+    holding an assigned task is not evidence of freedom -- the same rule the
+    spare line follows.
+
+    None (not 0) when /slots was never read: a key-gated lane has no free-slot
+    figure at all, and 0 would be a fabricated saturation.
+    """
+    slots = row.get("slots")
+    if not isinstance(slots, tuple) or not slots:
+        return None
+    total, busy = slots[0], slots[1]
+    return total - busy - len(row.get("parked") or [])
+
+
 def _ctx_suffix(row):
     """`", n_ctx <N>"` when this lane's context was MEASURED, else nothing.
 
@@ -767,15 +804,6 @@ def main(argv):
             # /slots document, and picking either would be the same defect
             # facing the other way. The number and its qualifier travel
             # together; a lane with no parked slot renders exactly as before.
-            def _park_note(row):
-                parked = row.get("parked")
-                if not parked:
-                    return ""
-                tasks = ", ".join(
-                    "slot %s holds task %s" % (p.get("slot"), p.get("id_task"))
-                    for p in parked)
-                return " [%s -- not counted busy, not counted free]" % tasks
-
             # THE HEADLINE AND THE BRACKET MUST MAKE THE SAME CLAIM. MEASURED
             # 2026-12-05 against the live fleet, this line printed
             #
@@ -813,6 +841,34 @@ def main(argv):
         # so a partial server carries the same guarantee the all-free line is
         # built on: it cannot fail to load. Only lanes whose /slots was READ
         # appear here; a 401 lane is neither partial nor full.
+        # A PARKED SLOT IS NOT A FREE SLOT HERE EITHER. MEASURED 2026-12-05 by
+        # driving main() over a synthetic llama.cpp server: 4 slots, slot 0
+        # busy, slot 1 holding id_task 158 with its busy flag CLEAR, slots 2-3
+        # free. The line printed
+        #
+        #   [1] loaded local server(s) with free slots (MEASURED partial
+        #       capacity: part 3/4 free)
+        #
+        # -- 3 free, from `total - busy`, never asking whether any of the
+        # remainder were parked. The spare line directly above was taught on
+        # 2026-12-04 that a slot holding an assigned task is not evidence of
+        # freedom, and this line three below it kept the arithmetic that says
+        # it is: the same figure, the same fleet, the same read.
+        #
+        # It matters in the direction that costs money. 3/4 free invites a
+        # dispatch; the honest 2/4 free (with the third slot named as parked)
+        # is a different routing decision. Same defect class as the missing
+        # partial line and the n_ctx scope note: a real number reported without
+        # the fact that decides whether it can be used. And the same shape as
+        # the 12-05 headline fix -- a qualifier the neighbouring sentence was
+        # allowed to ignore is decoration.
+        #
+        # The predicate itself is unchanged (`total - busy > 0` and `busy > 0`),
+        # deliberately: narrowing it to the honest free count would drop a lane
+        # whose remaining slots are ALL parked out of the summary entirely, and
+        # manufacturing a new silence while fixing a false figure is not a fix.
+        # Such a lane now prints `0/N free` with its parked slots named, which
+        # is the true statement.
         partial = [r for r in local
                    if r.get("slots") is not None and r.get("serving")
                    and r["slots"][0] - r["slots"][1] > 0 and r["slots"][1] > 0]
@@ -820,10 +876,11 @@ def main(argv):
             print("[%d] loaded local server(s) with free slots (MEASURED "
                   "partial capacity: %s)"
                   % (len(partial), ", ".join(
-                      "%s %d/%d free%s" % (r["lane"],
-                                           r["slots"][0] - r["slots"][1],
-                                           r["slots"][0],
-                                           _ctx_suffix(r))
+                      "%s %d/%d free%s%s" % (r["lane"],
+                                              _free_slots(r),
+                                              r["slots"][0],
+                                              _ctx_suffix(r),
+                                              _park_note(r))
                       for r in partial)))
         gated = [r for r in local
                  if r.get("slots") is None and r.get("slots_error")
