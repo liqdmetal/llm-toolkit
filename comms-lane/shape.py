@@ -386,12 +386,34 @@ if __name__ == "__main__":
     else:
         task = sys.argv[1]
     try:
-        print(shape(task, system))
+        text, usage = shape_with_usage(task, system)
     except ShaperUnavailable as e:
-        # Soft dependency: the caller uses its original prompt. Reported on a
-        # distinct marker so a skip is never mistaken for a shaping failure.
+        # Soft dependency: callers use their original prompt.
         print(f"SHAPE_SKIP: {e}", file=sys.stderr)
         sys.exit(1)
     except Exception as e:
         print(f"SHAPE_FAIL: {e}", file=sys.stderr)
         sys.exit(1)
+    # A shaper that produced NOTHING is not a shaped prompt.
+    #
+    # `shape()` returns the empty string in that case, and this CLI printed it
+    # and exited 0 -- so a caller obeying ROUTING.md rule 1 (exit 1 -> use the
+    # original prompt) piped an EMPTY string to the frontier model and was told
+    # the shaping had succeeded. The usage dict already knew: produced_text was
+    # False and the tokens were still billed.
+    #
+    # MEASURED 2026-12-08 against the 3090 llama.cpp lane (OpenAI-compat): the
+    # completion returned content "" after 40 completion tokens with
+    # done_reason "length". Same exit code as a real rewrite.
+    if not usage.get("produced_text"):
+        _why = usage.get("done_reason") or "the server named no done_reason"
+        _spent = usage.get("completion_tokens")
+        _spent_s = (f"{_spent} completion token(s)"
+                    if _spent is not None
+                    else "an unreported number of completion tokens")
+        print(f"SHAPE_EMPTY: the shaper produced no prompt text ({_why}) "
+              f"after spending {_spent_s}. "
+              f"The caller must use its original prompt.", file=sys.stderr)
+        sys.exit(1)
+    print(text)
+
