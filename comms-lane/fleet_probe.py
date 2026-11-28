@@ -577,6 +577,67 @@ def host_capacity(rows):
     return by_host, free, shared, unread_hosts
 
 
+def shaper_capacity(rows, ollama=None, model=None):
+    """Does the lane ROUTING.md rule 1 sends frontier work THROUGH carry its model?
+
+    ``shape.py`` sits in front of every shaped frontier call, and the shaping
+    host is the 3090's ollama. That pair was the one lane this probe never
+    asked about, so a host that dropped or renamed the model left the policy
+    row unexecutable while every probed lane still read UP -- and "the frontier
+    call is shaped first" is a claim about a lane nobody checked.
+
+    MEASURED 2026-12-07: ``shape.OLLAMA`` = http://203.0.113.11:11434 and
+    ``shape.MODEL`` = defiant9b-abliterated:256k, while that host's /api/tags
+    answered only [qwen3.5:27b, nomic-embed-text]. So ``shape()`` raised
+    ShaperUnavailable on EVERY default call and the report read
+    "[6/6] lanes reachable".
+
+    Returns a dict; ``carried`` is True, False or None, and None means the
+    question could not be answered -- never "not installed". That is the same
+    distinction ``list_models`` documents and the one this module keeps
+    meeting: an unreadable listing is not an empty one.
+    """
+    out = {"host": None, "model": None, "carried": None, "lane": None,
+           "reason": None}
+    try:
+        # Imported lazily and by path: shape.py lives beside this file, and a
+        # probe must not fail because a sibling module is mid-edit.
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import shape as _shape
+    except Exception as exc:                                # noqa: BLE001
+        out["reason"] = ("shape.py could not be imported (%s), so the shaping "
+                         "pair was NOT established" % type(exc).__name__)
+        return out
+    ollama = _shape.OLLAMA if ollama is None else ollama
+    model = _shape.MODEL if model is None else model
+    out["host"], out["model"] = ollama, model
+    key = ollama.rstrip("/")
+    row = next((r for r in rows
+                if (r.get("url") or "").rstrip("/") == key), None)
+    if row is None:
+        out["reason"] = ("%s is not one of the probed lanes, so whether it "
+                         "carries %r was NOT established" % (key, model))
+        return out
+    out["lane"] = row.get("lane")
+    if not row.get("reachable"):
+        out["reason"] = ("shaping host %s (%s) did not answer -- %s -- so "
+                         "whether it carries %r was NOT established"
+                         % (key, out["lane"], row.get("error"), model))
+        return out
+    models = row.get("models")
+    if models is None:
+        out["reason"] = ("shaping host %s could not be listed, so whether it "
+                         "carries %r was NOT established" % (key, model))
+        return out
+    out["carried"] = model in models
+    if not out["carried"]:
+        out["reason"] = ("shaping host %s lists %d model(s) (%s) and %r is "
+                         "not one of them"
+                         % (key, len(models), ", ".join(models[:6]), model))
+        out["listed"] = list(models)
+    return out
+
+
 def probe(label, base_url, kind, timeout=TIMEOUT, key=None):
     """One lane's state. Never raises: a failure IS the measurement.
 
@@ -1074,6 +1135,15 @@ def main(argv):
             if notes:
                 line += " (" + "; ".join(notes) + ")"
             print(line)
+
+    # ROUTING.md rule 1 sends shaped frontier work through shape.py's configured
+    # pair, and that pair was the only lane this report never asked about.
+    # Printed only when there is something to say, so a healthy shaper leaves
+    # the report byte-identical to before this check existed.
+    shaper = shaper_capacity(rows)
+    if shaper["carried"] is not True:
+        print("[shaper] ROUTING.md rule 1 routes shaped frontier calls through "
+              "%r: %s" % (shaper["model"], shaper["reason"]))
     return 0
 
 
