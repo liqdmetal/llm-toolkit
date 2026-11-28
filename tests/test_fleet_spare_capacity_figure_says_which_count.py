@@ -160,14 +160,27 @@ class TestGuard:
 
     def test_a_fully_held_lane_is_not_rendered_like_a_fully_free_one(
             self, monkeypatch):
-        """The collision in the DEFECT statement: same string, opposite facts."""
+        """The collision in the DEFECT statement: same string, opposite facts.
+
+        SUPERSEDED IN MECHANISM, KEPT IN INTENT (2026-12-07). This arm was
+        written when both lanes shared one line and only the figure's label
+        separated them. The zero-free fix moved the held lane to its own
+        line, which breaks the collision harder than the label did -- so the
+        label assertion no longer applies to the held arm and asserting it
+        would freeze the weaker fix. What must stay true is what this arm was
+        FOR: the two facts must never render alike, and the held lane must
+        never be offered as capacity.
+        """
         free = _capacity_line(
             _render(monkeypatch, fleet_probe, _row(parked=[])))
         held = _capacity_line(
             _render(monkeypatch, fleet_probe, _row(parked=PARKED_ALL)))
-        assert "0/4 busy" in free and "0/4 busy" in held, (
-            "both arms must state the same measured busy count, labelled:\n"
-            "%s\n%s" % (free, held))
+        assert "0/4 busy" in free, (
+            "the free lane must still state its measured busy count, "
+            "labelled:\n%s" % free)
+        assert "spare capacity" not in held, (
+            "the fully held lane is being offered as capacity again:\n"
+            "%s" % held)
         assert free != held, (
             "a fully free lane and a fully held lane render identically, so "
             "the report cannot be read for the routing decision it exists "

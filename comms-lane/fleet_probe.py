@@ -865,15 +865,54 @@ def main(argv):
             # lane carries a parked slot. "every slot free" is kept for the
             # fleet where it is literally true: a qualifier that appears
             # everywhere says nothing, so the clean render must not move.
-            any_parked = any(r.get("parked") for r in spare)
-            print(("[%d] loaded local server(s) with no slot counted busy "
-                   "(MEASURED spare capacity: %s)" if any_parked else
-                   "[%d] loaded local server(s) with every slot free (MEASURED "
-                   "spare capacity: %s)")
-                  % (len(spare), ", ".join(
-                      "%s 0/%d busy%s%s" % (r["lane"], r["slots"][0],
-                                      _ctx_suffix(r), _park_note(r))
-                      for r in spare)))
+            # A ZERO-FREE LANE IS NOT SPARE CAPACITY. MEASURED 2026-12-07
+            # against the live fleet: `3090-defiant` answered (4 slots, 0 counted
+            # busy) with all four slots holding assigned tasks, so its honest
+            # free count is 4 - 0 - 4 = 0. It was still printed as
+            #
+            #   ... (MEASURED spare capacity: 3090-defiant 0/4 busy [4 parked])
+            #
+            # and every term of that sentence invites the dispatch the tool
+            # exists to prevent: the line is filed under CAPACITY, the figure
+            # reads `0/4` with "busy" as its only noun, and the head count says
+            # one loaded server is spare. A router reading it sends work to a
+            # card with no free slot. The older fix in this branch taught the
+            # headline to stop claiming "every slot free"; it left the request
+            # line still called spare capacity, which is the same defect one
+            # step further from the words.
+            #
+            # The split keeps the two claims apart instead of hedging both:
+            # a lane with at least one genuinely free slot stays on the
+            # spare-capacity line, and a lane with no free slot moves to its own
+            # line that says the capacity was NOT established. Neither lane is
+            # silently dropped -- manufacturing silence while removing a false
+            # figure is not a fix, and the parked slots are still named.
+            has_free = [r for r in spare if _free_slots(r) > 0]
+            zero_free = [r for r in spare if _free_slots(r) == 0]
+            if has_free:
+                any_parked = any(r.get("parked") for r in has_free)
+                print(("[%d] loaded local server(s) with no slot counted busy "
+                       "(MEASURED spare capacity: %s)" if any_parked else
+                       "[%d] loaded local server(s) with every slot free (MEASURED "
+                       "spare capacity: %s)")
+                      % (len(has_free), ", ".join(
+                          "%s 0/%d busy%s%s" % (r["lane"],
+                                                 r["slots"][0],
+                                                 _ctx_suffix(r),
+                                                 _park_note(r))
+                          for r in has_free)))
+            if zero_free:
+                # `0 free` is a measured ZERO here, not an unread field: /slots
+                # answered and every slot it listed holds an assigned task.
+                print(("[%d] loaded local server(s) with NO free slot despite no "
+                       "busy flag (capacity NOT established: %s)")
+                      % (len(zero_free), ", ".join(
+                          "%s %d/%d free%s%s" % (r["lane"],
+                                                 _free_slots(r),
+                                                 r["slots"][0],
+                                                 _ctx_suffix(r),
+                                                 _park_note(r))
+                          for r in zero_free)))
         # PARTIAL capacity is capacity too. MEASURED 2026-11-29: a loaded
         # llama.cpp server answering (4, 1) -- three slots free, one busy --
         # matched NO line in this report, because the predicate above demands
