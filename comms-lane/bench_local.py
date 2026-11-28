@@ -75,6 +75,11 @@ def ollama_once(base, model):
     pre_d = d.get("prompt_eval_duration")
     pre_s = (pre_d / 1e9) if pre_d else None
     load_d = d.get("load_duration")
+    # Same answer axis as openai_once: a server can spend the whole budget and
+    # return no text. /api/generate puts the answer in `response`, and nothing
+    # here read it, so an empty answer and a real one produced the same row.
+    resp = d.get("response")
+    resp_chars = len(resp) if isinstance(resp, str) else None
     return {
         # A real 0 is a measurement: `is not None` on both sides, so an honest
         # 0 tokens in 2.0 s still reports 0.0 tok/s.
@@ -85,6 +90,9 @@ def ollama_once(base, model):
         "load_s": (load_d / 1e9) if load_d is not None else None,
         "decode_tokens": dec_n,
         "prefill_tokens": pre_n,
+        "answer_chars": resp_chars,
+        "answer_state": ("unreported" if resp_chars is None
+                         else ("answered" if resp_chars else "empty")),
     }
 
 
@@ -138,6 +146,21 @@ def openai_once(base, model):
     # UNREPORTED completion count, never 0. MEASURED 2026-12-02: {"} ->
     # decode_tokens 0.
     dec_n = usage.get("completion_tokens")
+    # A reply can spend its entire budget in `reasoning_content` and return no
+    # answer text. MEASURED 2026-12-06 on the 3090's 8090 llama.cpp lane:
+    # max_tokens 24/32/128 -> content "" with finish_reason "length" and 122
+    # completion tokens billed; max_tokens 512 -> content "4" after 25 s. The
+    # tokens were really generated, so decode_tok_s is a real measurement -- but
+    # the row said nothing about whether the lane ANSWERED, so a router reading
+    # this receipt saw an 11,530 tok/s lane and would send it work it cannot do.
+    # On the answer axis absent is not zero: no text is not an empty answer, it
+    # is no answer, and it is not a usable lane.
+    choice = (d.get("choices") or [{}])[0] or {}
+    msg = choice.get("message") or {}
+    content = msg.get("content")
+    reasoning = msg.get("reasoning_content")
+    answer_chars = len(content) if isinstance(content, str) else None
+    reasoning_chars = len(reasoning) if isinstance(reasoning, str) else None
     return {
         "decode_tok_s": (dec_n / elapsed
                         if (dec_n is not None and elapsed) else None),
@@ -147,6 +170,13 @@ def openai_once(base, model):
         "prefill_tokens": usage.get("prompt_tokens"),
         "wall_s": elapsed,
         "cost": usage.get("cost"),
+        "answer_chars": answer_chars,
+        "reasoning_chars": reasoning_chars,
+        "finish_reason": choice.get("finish_reason"),
+        "answer_state": ("unreported" if answer_chars is None
+                         else ("answered" if answer_chars
+                               else ("budget_spent_thinking"
+                                     if reasoning_chars else "empty"))),
     }
 
 
@@ -240,6 +270,21 @@ def render(rows):
         pre = (f"{r['prefill_tok_s']:.0f}" if r.get("prefill_tok_s") is not None
                else "—")
         out.append(f"| {r['lane']} | {r['model']} | {dec} | {drift} | {pre} | {gpu} |")
+    # A rate with no answer is not a usable lane. Said under the table rather
+    # than in a new column, so a reader quoting the tok/s figure cannot miss it.
+    silent = [r["lane"] for r in rows
+              if r.get("answer_state") in ("empty", "budget_spent_thinking")]
+    if silent:
+        out.append("")
+        out.append("generated tokens but returned NO answer text: "
+                   + ", ".join(silent)
+                   + " -- a decode rate with no answer is not a usable lane")
+    unreported = [r["lane"] for r in rows if r.get("answer_state") == "unreported"]
+    if unreported:
+        out.append("")
+        out.append("answer text not reported by the server: "
+                   + ", ".join(unreported)
+                   + " -- unanswered, not measured-empty")
     return "\n".join(out)
 
 
