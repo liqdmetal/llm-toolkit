@@ -136,6 +136,38 @@ def _installed_models(ollama: str | None, timeout: float) -> set[str] | None:
     return {m.get("name") for m in doc.get("models", []) if m.get("name")}
 
 
+# How many installed names a refusal spells out before summarising the rest.
+# A refusal is read by an operator choosing a SHAPE_MODEL, so the useful part is
+# the SET; the count is kept only as a tripwire beside it.
+INSTALLED_NAMES_SHOWN = 12
+
+
+def name_installed(installed) -> str:
+    """Name the installed model set, because a COUNT cannot be acted on.
+
+    MEASURED 2026-12-07 against the live shaper host 203.0.113.11:11434: the
+    configured model was absent, the host listed 2 models, and the refusal read
+
+        model 'defiant9b-abliterated:256k' is not installed on
+        203.0.113.11:11434 (2 model(s) listed)
+
+    -- naming NEITHER of them. The nearest-match hint was also empty, because
+    no installed name contains "defiant9b-abliterated", so an operator holding
+    that message knew a count and nothing else and could not choose a workable
+    SHAPE_MODEL without shelling into the box.
+
+    The fleet probe already names them for the same fact ("lists 2 model(s)
+    (qwen3.5:27b, nomic-embed-text:latest)"), so one fact was reported two
+    ways: actionable there, unactionable here. Asserting a count is not
+    asserting a set.
+    """
+    names = sorted(installed)
+    if len(names) <= INSTALLED_NAMES_SHOWN:
+        return ", ".join(names)
+    shown = ", ".join(names[:INSTALLED_NAMES_SHOWN])
+    return f"{shown}, and {len(names) - INSTALLED_NAMES_SHOWN} more"
+
+
 def preflight(ollama: str | None = None, timeout: float = PROBE_TIMEOUT,
               model: str | None = None) -> None:
     """Raise ShaperUnavailable unless the box is reachable AND carries the model.
@@ -171,7 +203,7 @@ def preflight(ollama: str | None = None, timeout: float = PROBE_TIMEOUT,
         hint = "; nearest on that host: " + ", ".join(sorted(near)) if near else ""
         raise ShaperUnavailable(
             f"model {wanted!r} is not installed on {host}:{port} "
-            f"({len(installed)} model(s) listed){hint}")
+            f"({len(installed)} model(s) listed: {name_installed(installed)}){hint}")
 
 
 def enabled() -> bool:
