@@ -871,7 +871,7 @@ def main(argv):
                    "[%d] loaded local server(s) with every slot free (MEASURED "
                    "spare capacity: %s)")
                   % (len(spare), ", ".join(
-                      "%s 0/%d%s%s" % (r["lane"], r["slots"][0],
+                      "%s 0/%d busy%s%s" % (r["lane"], r["slots"][0],
                                       _ctx_suffix(r), _park_note(r))
                       for r in spare)))
         # PARTIAL capacity is capacity too. MEASURED 2026-11-29: a loaded
