@@ -1,0 +1,98 @@
+# OpenAI-compatible inference baseline
+
+`comms-lane/vllm_baseline.py` measures one engine, model, endpoint, and
+declared client concurrency per run. Every request, including localhost,
+requires `--allow-load`. Without it the program exits with the distinct
+`ProductionLoadRefused` error and status 3 before contacting an endpoint or
+telemetry host. Redirects and environment HTTP proxies are disabled.
+
+No llama.cpp measurement is a vLLM baseline, even on the same GPU. Measure
+each engine afresh and report its engine, model, workload, concurrency, and
+residency together. A difference in model, quantization, hardware, prompt,
+output length, or cache state prevents an apples-to-apples engine comparison.
+
+The program requires Python 3 and `nvidia-smi` on the GPU host. It accepts an
+API key from an environment variable named by `--api-key-env`, never a URL or
+command-line secret. For the 5090, SSH must be available in batch mode, the
+endpoint must be a numeric IP, and the SSH host or alias must resolve to that
+IP in SSH configuration. An endpoint listener must have one unambiguous
+ownership chain to the selected GPU's compute process. The process-memory
+reading includes its weights, KV cache, and workspace; it is not a weight-only
+measurement. It does not identify other model processes on the device.
+
+For Ollama, the model's `/api/ps` `size_vram` is the residency measurement.
+Because that number can aggregate devices, the harness requires exactly one
+visible NVIDIA GPU for that engine. `nvidia-smi` cannot exclude accelerators
+from other vendors; attribution to the selected GPU also assumes none are used
+by Ollama. A measured zero is different from missing data.
+If model residency cannot be established during the workload, the program
+raises `ResidencyUnmeasured` (exit 4) and emits no throughput receipt.
+
+The JSON receipt reports server-provided prompt and completion token counts,
+median time from dispatch to the first generated content/reasoning chunk,
+and aggregate output tokens divided by batch wall time. Concurrency is the
+declared number of scheduled client workers, not proof of simultaneous GPU
+execution; the receipt reports the peak scheduled workers too. The approximate
+decode rate uses `(completion tokens - 1) / (last generated chunk time - first
+generated chunk time)` per request, then takes the median. A stream chunk can
+contain multiple tokens and network buffering shifts these timestamps, so
+this is not server-internal decode speed. A missing usable interval is null.
+Streaming usage is requested with `stream_options.include_usage`, as in the
+[vLLM documentation](https://docs.vllm.ai/en/latest/features/per_request_metrics/).
+
+VRAM, watts, and temperature are the maximum **observed samples** during the
+batch, not continuous peaks; brief spikes may be missed. Device VRAM includes
+other processes and is separate from the engine/model residency evidence.
+If the GPU reports a telemetry field as unavailable, its value is `null`,
+meaning unmeasured rather than zero.
+Every request must contain a complete residency sample. The sample interval
+and cold or warm state should accompany comparisons. The
+default prompt and temperature are deterministic settings, not a guarantee of
+identical tokens across engines. Partial or invalid streams fail the run.
+
+For a local Ollama run on GPU 0 (this will load the chosen model):
+
+```sh
+python comms-lane/vllm_baseline.py --base-url http://127.0.0.1:11434 \
+  --engine ollama --model qwen2.5:0.5b --gpu-host local --gpu-index 0 \
+  --concurrency 1 --requests 3 --max-tokens 256 --interval 0.2 --allow-load
+```
+
+For the owner's 5090 vLLM endpoint, the following is a template, not an
+authorization to run it. Set the named environment variable to the endpoint's
+key without putting the secret in the command:
+
+```sh
+python comms-lane/vllm_baseline.py --base-url http://203.0.113.10:8081 \
+  --engine vllm --model q40b-q3k --gpu-host 5090 --gpu-index 0 \
+  --concurrency 1 --requests 3 --max-tokens 256 \
+  --api-key-env VLLM_API_KEY --allow-load
+```
+
+This harness never starts, stops, or restarts a model service. In particular,
+it does not interrupt `llama-5090.service`. It refuses ambiguous telemetry;
+it does not establish that a remote process uses a particular model file or
+quantization, so retain those facts separately when comparing runs.
+
+## Measurements
+
+| Engine | GPU | Model | State | Declared concurrency | Prompt / output tokens | Median TTFT | Approx. median decode | Batch throughput | Model VRAM / size | Sampled peak device VRAM | Sampled peak power / temp |
+|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Ollama 0.40.19 | RTX 5080 | qwen2.5:0.5b | Warm | 1 | 120 / 768 | 19.7 ms | 520.4 tok/s | 502.6 output tok/s | 0.936 / 0.936 GB | 3.063 GB | 131.59 W / 57 °C |
+| vLLM | RTX 5090 | q40b-q3k 40B | Not measured | — | — | — | — | — | — | — | — |
+
+The Ollama row is a fresh run on 2026-11-29: `qwen2.5:0.5b` Q4_K_M,
+model digest `a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67`,
+three requests, 256 output tokens each, temperature 0, default prompt, and
+0.2-second sampling interval.
+All three requests had at least one in-request residency sample; five GPU
+samples were captured. The model was already warm from an earlier run. GPU
+totals include the Windows desktop and other processes. Windows reported only
+the RTX 5080 display adapter on this host. The full receipt is
+[`ollama-5080-qwen2.5-0.5b-2026-11-29.json`](baselines/ollama-5080-qwen2.5-0.5b-2026-11-29.json).
+
+No inference load was authorized for the production 5090 vLLM endpoint, so
+its TTFT, prompt and output token counts, decode rate, batch throughput,
+in-run residency, sampled peak VRAM, power, and temperature remain unmeasured.
+The local Ollama row uses a different model and GPU and is not an engine
+comparison with that endpoint. No historical llama.cpp number is used here.

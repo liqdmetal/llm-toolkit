@@ -1,0 +1,66 @@
+{
+  "engine": "ollama",
+  "model": "qwen2.5:0.5b",
+  "declared_concurrency": 1,
+  "completed_requests": 3,
+  "wall_seconds": 1.527928499999689,
+  "ttft_seconds_median": 0.0196628999983659,
+  "prompt_tokens": 120,
+  "output_tokens": 768,
+  "decode_tok_s_median_approx": 520.4103935915283,
+  "throughput_output_tok_s": 502.64132123993784,
+  "residency": {
+    "measured": true,
+    "source": "ollama /api/ps matched model",
+    "model": "qwen2.5:0.5b",
+    "vram_bytes": 936126709,
+    "model_bytes": 936126709,
+    "sample_count": 5,
+    "sampled_peak_vram_bytes": 936126709,
+    "failed_sample_count": 0
+  },
+  "gpu": {
+    "gpu_index": 0,
+    "gpu_uuid": "GPU-83037a50-1a3c-3e34-e1b4-5b9bdf08cbf6",
+    "gpu_name": "NVIDIA GeForce RTX 5080",
+    "sampled_peak_device_vram_bytes": 3062890496,
+    "sampled_peak_power_w": 131.59,
+    "sampled_peak_temperature_c": 57.0,
+    "sample_count": 5,
+    "failed_sample_count": 0
+  },
+  "samples": [
+    {
+      "ttft_seconds": 0.0196628999983659,
+      "prompt_tokens": 40,
+      "output_tokens": 256,
+      "decode_seconds": 0.49136520001047757,
+      "request_seconds": 0.5112591000070097,
+      "response_model_verified": true
+    },
+    {
+      "ttft_seconds": 0.02766880000126548,
+      "prompt_tokens": 40,
+      "output_tokens": 256,
+      "decode_seconds": 0.48369920000550337,
+      "request_seconds": 0.5115317000017967,
+      "response_model_verified": true
+    },
+    {
+      "ttft_seconds": 0.01128249999601394,
+      "prompt_tokens": 40,
+      "output_tokens": 256,
+      "decode_seconds": 0.48999790000380017,
+      "request_seconds": 0.5015082000027178,
+      "response_model_verified": true
+    }
+  ],
+  "peak_scheduled_client_workers": 1,
+  "endpoint": "http://127.0.0.1:11434",
+  "recorded_at_utc": "2026-11-29T23:38:17.532057+00:00",
+  "requested_requests": 3,
+  "max_tokens": 256,
+  "temperature": 0,
+  "prompt_sha256": "61a7fbcaac762f8de42da7f699c00faf6a0a5822ba7feeb66cdaa5e170598d83",
+  "telemetry_interval_seconds": 0.2
+}
