@@ -598,7 +598,7 @@ def shaper_capacity(rows, ollama=None, model=None):
     meeting: an unreadable listing is not an empty one.
     """
     out = {"host": None, "model": None, "carried": None, "lane": None,
-           "reason": None}
+           "reason": None, "how": None, "label": None}
     try:
         # Imported lazily and by path: shape.py lives beside this file, and a
         # probe must not fail because a sibling module is mid-edit.
@@ -608,34 +608,126 @@ def shaper_capacity(rows, ollama=None, model=None):
         out["reason"] = ("shape.py could not be imported (%s), so the shaping "
                          "pair was NOT established" % type(exc).__name__)
         return out
-    ollama = _shape.OLLAMA if ollama is None else ollama
-    model = _shape.MODEL if model is None else model
-    out["host"], out["model"] = ollama, model
-    key = ollama.rstrip("/")
+    # A STATED pair (cases 1 and 2 of resolve_lane) versus the DEFAULT ladder
+    # (case 3). The distinction is the whole fix: this function used to read
+    # `shape.OLLAMA`/`shape.MODEL` unconditionally, and those are the module's
+    # IMPORT-TIME globals. MEASURED 2026-12-08: they still read
+    #
+    #     shape.MODEL = 'defiant9b-abliterated:256k' on 203.0.113.11:11434
+    #     globals still at default: True True
+    #
+    # while shape.py's SHAPE_LADDER had moved to rung 1
+    # ('http://203.0.113.11:11434', 'qwen3.5:27b') and `shape.py "<task>"`
+    # returned a rewrite in ONE call, exit 0. So the report said
+    #
+    #     [shaper] ... through 'defiant9b-abliterated:256k': ... 'is not one of
+    #     them'
+    #
+    # i.e. the token lever is OFF, on a box where it was measurably ON. A
+    # monitor that cries wolf about a healthy lane is worse than no monitor: it
+    # sends someone to "repair" a working lane, and it teaches the reader to
+    # discount the very line that must be believed when it is real.
+    host_default = getattr(_shape, "_OLLAMA_DEFAULT", None)
+    model_default = getattr(_shape, "_MODEL_DEFAULT", None)
+    g_host = getattr(_shape, "OLLAMA", None)
+    g_model = getattr(_shape, "MODEL", None)
+    # A global still equal to its import-time value is NOT a statement -- that
+    # is resolve_lane's own rule, quoted here so the two cannot drift.
+    if host_default is not None and g_host == host_default:
+        g_host = None
+    if model_default is not None and g_model == model_default:
+        g_model = None
+
+    stated_host = ollama or os.environ.get("SHAPE_OLLAMA") or g_host
+    stated_model = model or os.environ.get("SHAPE_MODEL") or g_model
+
+    if stated_host or stated_model:
+        host = stated_host or getattr(_shape, "OLLAMA", "")
+        want = stated_model or getattr(_shape, "MODEL", "")
+        out["how"] = "stated"
+        out["host"], out["model"] = host, want
+        verdict, detail, listed, lane = _pair_verdict(rows, host, want)
+        out["carried"], out["lane"] = verdict, lane
+        if verdict is True:
+            return out
+        out["reason"] = detail
+        if listed is not None:
+            out["listed"] = listed
+        return out
+
+    # (3) the DEFAULT path. shape.py walks SHAPE_LADDER, so this must walk the
+    # same list in the same order against the rows it already measured. No
+    # socket is opened here: an unprobed rung is UNMEASURED, never absent.
+    out["how"] = "ladder"
+    ladder = tuple(getattr(_shape, "SHAPE_LADDER", ()))
+    if not ladder:
+        out["reason"] = ("shape.py exposes no SHAPE_LADDER, so which pair the "
+                         "default path would use was NOT established")
+        return out
+    out["label"] = " -> ".join(m for _h, m in ladder)
+    attempts, negatives, unmeasured = [], 0, 0
+    for host, want in ladder:
+        verdict, detail, listed, lane = _pair_verdict(rows, host, want)
+        if verdict is True:
+            out["host"], out["model"] = host, want
+            out["carried"], out["lane"] = True, lane
+            return out
+        attempts.append(detail)
+        if verdict is None:
+            unmeasured += 1
+        else:
+            negatives += 1
+            if listed is not None:
+                out["listed"] = listed
+    out["host"], out["model"] = ladder[0][0], ladder[0][1]
+    # ABSENT requires EVERY rung answered. One rung ruling its model out says
+    # nothing while another rung was never measured -- folding that into False
+    # is the same ABSENT != ZERO error this module keeps meeting, on the
+    # ladder axis instead of the listing axis.
+    if negatives and not unmeasured:
+        out["carried"] = False
+        out["reason"] = ("no rung of shape.py's default ladder resolves: "
+                         + "; ".join(attempts))
+    else:
+        out["carried"] = None
+        out["reason"] = ("whether the default ladder resolves was NOT "
+                         "established: " + "; ".join(attempts))
+    return out
+
+
+def _pair_verdict(rows, host, model):
+    """Is `model` on `host`? True / False / None, plus a sentence and the lane.
+
+    None means the question could not be answered -- host absent from the probed
+    rows, host down, or listing gated -- and is never folded into False.
+    """
+    key = host.rstrip("/")
     row = next((r for r in rows
                 if (r.get("url") or "").rstrip("/") == key), None)
     if row is None:
-        out["reason"] = ("%s is not one of the probed lanes, so whether it "
-                         "carries %r was NOT established" % (key, model))
-        return out
-    out["lane"] = row.get("lane")
+        return (None,
+                "%s is not one of the probed lanes, so whether it carries %r "
+                "was NOT established" % (key, model), None, None)
+    lane = row.get("lane")
     if not row.get("reachable"):
-        out["reason"] = ("shaping host %s (%s) did not answer -- %s -- so "
-                         "whether it carries %r was NOT established"
-                         % (key, out["lane"], row.get("error"), model))
-        return out
+        return (None,
+                "shaping host %s (%s) did not answer -- %s -- so whether it "
+                "carries %r was NOT established"
+                % (key, lane, row.get("error"), model), None, lane)
     models = row.get("models")
     if models is None:
-        out["reason"] = ("shaping host %s could not be listed, so whether it "
-                         "carries %r was NOT established" % (key, model))
-        return out
-    out["carried"] = model in models
-    if not out["carried"]:
-        out["reason"] = ("shaping host %s lists %d model(s) (%s) and %r is "
-                         "not one of them"
-                         % (key, len(models), ", ".join(models[:6]), model))
-        out["listed"] = list(models)
-    return out
+        return (None,
+                "shaping host %s could not be listed, so whether it carries "
+                "%r was NOT established" % (key, model), None, lane)
+    if model in models:
+        return (True, None, None, lane)
+    return (False,
+            "shaping host %s lists %d model(s) (%s) and %r is not one of them"
+            % (key, len(models), ", ".join(models[:6]), model),
+            list(models), lane)
+
+
+
 
 
 def probe(label, base_url, kind, timeout=TIMEOUT, key=None):
@@ -1142,8 +1234,15 @@ def main(argv):
     # the report byte-identical to before this check existed.
     shaper = shaper_capacity(rows)
     if shaper["carried"] is not True:
+        # Name the PAIR the policy would actually use. On the default path that
+        # is shape.py's ladder, not one model, so a single %r would misdescribe
+        # the thing that failed to resolve. MEASURED 2026-12-08: the report used
+        # to print the import-time global 'defiant9b-abliterated:256k' while
+        # shape.py walked a ladder whose rung 1 (qwen3.5:27b) was present and
+        # shaping worked -- a false alarm about a healthy lane.
+        subject = shaper.get("label") or shaper["model"]
         print("[shaper] ROUTING.md rule 1 routes shaped frontier calls through "
-              "%r: %s" % (shaper["model"], shaper["reason"]))
+              "%r: %s" % (subject, shaper["reason"]))
     return 0
 
 

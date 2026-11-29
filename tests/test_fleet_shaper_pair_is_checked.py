@@ -55,9 +55,17 @@ PRE_FIX_BLOB = "b6e2ce823c7ed1752d053e20995f452e27b033c3"
 SHAPER_HOST = "http://203.0.113.11:11434"
 SHAPER_MODEL = "defiant9b-abliterated:256k"
 
+#: Rung 2 of shape.py's ladder: this desktop's ollama.
+DESKTOP_HOST = "http://127.0.0.1:11434"
 
-def _load(name, source=None):
-    spec = importlib.util.spec_from_file_location(name, MODULE_PATH)
+#: fleet_probe.py at 3210609 -- the tree that still read the IMPORT-TIME
+#: globals (`shape.MODEL`) instead of walking SHAPE_LADDER. A BLOB id, so
+#: `cat-file blob`; `git show <blob>:<path>` is a TREE lookup and dies.
+PRE_GLOBALS_BLOB = "4c935f151af9c4016acc3fad263431ff1fab4922"
+
+
+def _load(name, source=None, path=None):
+    spec = importlib.util.spec_from_file_location(name, path or MODULE_PATH)
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     if source is None:
@@ -99,7 +107,7 @@ def _row(lane, url, models, *, reachable=True, error=None):
     }
 
 
-def _fleet(models, *, reachable=True, error=None):
+def _fleet(models, *, reachable=True, error=None, desktop=None):
     """The real six lanes of 2026-12-07, with the shaping host's list varied."""
     return [
         _row("nous", "http://127.0.0.1:8099", ["m1"], reachable=True),
@@ -109,7 +117,8 @@ def _fleet(models, *, reachable=True, error=None):
         _row("3090-inkling", "http://127.0.0.1:18082", None),
         _row("3090-defiant", "http://127.0.0.1:8090",
              ["/home/<user>/mm/defiant-vision.gguf"]),
-    ]
+    ] + ([_row("desktop-ollama", DESKTOP_HOST, desktop)] if desktop is not None
+         else [])
 
 
 def _report(module, rows, monkeypatch):
@@ -133,23 +142,28 @@ def _shaper_lines(text):
 # ---------------------------------------------------------------------------
 
 def test_an_absent_shaper_model_is_named_in_the_report(monkeypatch):
-    text = _report(_current(), _fleet(["qwen3.5:27b", "nomic-embed-text:latest"]),
-                   monkeypatch)
+    """Every rung ruled out => the report says so, naming what each host lists."""
+    text = _report(_current(), _fleet([], desktop=[]), monkeypatch)
     lines = _shaper_lines(text)
     assert lines, (
         "the report probed six lanes and said nothing about the shaping pair, "
         "which is the lane ROUTING.md rule 1 routes shaped work through")
-    assert SHAPER_MODEL in lines[0]
+    assert "qwen3.5:27b" in lines[0]
     assert SHAPER_HOST in lines[0]
     assert "not one of them" in lines[0]
 
 
-def test_the_line_names_what_the_host_does_carry(monkeypatch):
-    text = _report(_current(), _fleet(["qwen3.5:27b", "nomic-embed-text:latest"]),
-                   monkeypatch)
+def test_a_sole_ruled_out_rung_still_names_what_that_host_carries(monkeypatch):
+    """rung 1 absent, rung 2 unprobed => UNKNOWN, and the line names .124's list.
+
+    Naming the models the host DOES carry is what turns "absent" into a fix, and
+    it must survive the ladder change: the reader still needs to see
+    qwen3.5:27b beside the rung that failed.
+    """
+    text = _report(_current(), _fleet([]), monkeypatch)
     line = _shaper_lines(text)[0]
-    # Naming the substitute models is what turns "absent" into a fix.
     assert "qwen3.5:27b" in line
+    assert SHAPER_HOST in line
 
 
 def test_a_carried_model_prints_nothing(monkeypatch):
@@ -189,9 +203,23 @@ def test_an_answered_but_empty_listing_IS_an_absent_model():
     not there. Folding THIS into "unknown" would be the mirror error -- a real
     absence laundered into a maybe.
     """
-    got = _current().shaper_capacity(_fleet([]))
+    got = _current().shaper_capacity(_fleet([], desktop=[]))
     assert got["carried"] is False
     assert "not one of them" in got["reason"]
+
+
+def test_one_ruled_out_rung_is_not_an_absent_ladder():
+    """ABSENT requires EVERY rung answered, on the ladder axis.
+
+    rung 1 answers "not there"; rung 2 was never measured. Folding that into
+    False would be the same ABSENT != ZERO error this module keeps meeting, one
+    axis over: a real maybe laundered into a no.
+    """
+    got = _current().shaper_capacity(_fleet([]))
+    assert got["carried"] is None, (
+        "one ruled-out rung and one unprobed rung was reported as a verdict "
+        "about the whole ladder (%r)" % (got["reason"],))
+    assert "NOT established" in got["reason"]
 
 
 def test_a_host_outside_the_probed_lanes_is_unknown_not_absent():
@@ -204,18 +232,39 @@ def test_a_host_outside_the_probed_lanes_is_unknown_not_absent():
 
 
 def test_the_check_reads_shape_py_rather_than_hardcoding_a_pair():
-    """The policy lives in shape.py; a second copy here would drift."""
+    """The policy lives in shape.py; a second copy here would drift.
+
+    It must read the LADDER the runtime walks, not the import-time globals. The
+    two disagreed MEASURED 2026-12-08: shape.MODEL still read
+    'defiant9b-abliterated:256k' while SHAPE_LADDER rung 1 was 'qwen3.5:27b' and
+    `shape.py "<task>"` shaped in one call, exit 0.
+    """
     module = _current()
-    got = module.shaper_capacity(_fleet([SHAPER_MODEL]))
     import shape as _shape
-    assert got["host"] == _shape.OLLAMA
-    assert got["model"] == _shape.MODEL
+    rung_host, rung_model = _shape.SHAPE_LADDER[0]
+    got = module.shaper_capacity(_fleet([rung_model]))
+    assert got["host"] == rung_host
+    assert got["model"] == rung_model
+
+
+def test_the_report_does_not_advertise_the_retired_global():
+    """The line must name the pair the policy would USE, not a dead global."""
+    module = _current()
+    got = module.shaper_capacity(_fleet([], desktop=[]))
+    assert got["how"] == "ladder"
+    assert got["model"] != SHAPER_MODEL, (
+        "the probe still reports the import-time global %r as the shaping pair"
+        % SHAPER_MODEL)
+    assert "qwen3.5:27b" in (got["label"] or got["model"])
 
 
 def test_a_true_is_a_true_and_a_false_is_a_false():
     module = _current()
-    assert module.shaper_capacity(_fleet([SHAPER_MODEL]))["carried"] is True
-    assert module.shaper_capacity(_fleet(["other"]))["carried"] is False
+    import shape as _shape
+    rung_model = _shape.SHAPE_LADDER[0][1]
+    assert module.shaper_capacity(_fleet([rung_model]))["carried"] is True
+    assert module.shaper_capacity(
+        _fleet(["other"], desktop=["other"]))["carried"] is False
 
 
 # ---------------------------------------------------------------------------
@@ -243,3 +292,85 @@ def test_pre_fix_and_fixed_agree_when_the_model_is_carried(monkeypatch):
     rows = _fleet([SHAPER_MODEL, "qwen3.5:27b"])
     assert _shaper_lines(_report(_prefix(), rows, monkeypatch)) == []
     assert _shaper_lines(_report(_current(), rows, monkeypatch)) == []
+
+
+# ---------------------------------------------------------------------------
+# THE NEW CONTROL: the tree at 3210609 CRIED WOLF about a healthy lane.
+#
+# MEASURED 2026-12-08 on this box, both halves, one after the other:
+#
+#     shape.MODEL (import-time global)      : defiant9b-abliterated:256k
+#     shape.SHAPE_LADDER rung 1             : qwen3.5:27b @ 203.0.113.11:11434
+#     globals still at default?             : True True
+#     `shape.py "<373-char task>"`          : a 5-imperative rewrite, exit 0
+#     fleet_probe verdict                   : carried=False, "not one of them"
+#
+# So the report told an operator the token lever was OFF while shaping was
+# measurably ON. A monitor that cries wolf is worse than none: it sends someone
+# to repair a working lane and teaches the reader to discount the line that must
+# be believed when it is real.
+# ---------------------------------------------------------------------------
+
+def _pre_globals():
+    """fleet_probe.py at 3210609, materialised as a real file so __file__ exists.
+
+    Loaded from a file rather than exec'd into a bare namespace: the module
+    inserts `os.path.dirname(os.path.abspath(__file__))` into sys.path, which
+    under a bare `exec` raises NameError and makes the function return an
+    UNKNOWN -- an instrument artifact that would have made this control pass for
+    the wrong reason.
+    """
+    import subprocess
+    out = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "cat-file", "blob", PRE_GLOBALS_BLOB],
+        capture_output=True, check=True,
+    )
+    target = REPO_ROOT / "_pre_globals_fleet_probe.py"
+    try:
+        target.write_bytes(out.stdout)
+        return _load("fleet_probe_pre_globals", source=None, path=target)
+    finally:
+        target.unlink(missing_ok=True)
+
+
+def test_control_the_globals_reading_tree_cries_wolf_on_a_healthy_ladder():
+    """On the real 3090 row, the pre-fix tree says NO and the fixed tree says YES.
+
+    This is the whole defect in one assertion pair, and it uses the fleet THIS
+    BOX actually reports rather than a synthetic list.
+    """
+    pre = _pre_globals()
+    current = _current()
+    live_row = _row("3090", SHAPER_HOST, ["qwen3.5:27b", "nomic-embed-text:latest"])
+
+    pre_verdict = pre.shaper_capacity([live_row])
+    now_verdict = current.shaper_capacity([live_row])
+
+    assert pre_verdict["carried"] is False, (
+        "the pre-fix tree did not report the healthy lane as absent, so this "
+        "control is not measuring the false alarm it was written for: %r"
+        % (pre_verdict,))
+    assert pre_verdict["model"] == SHAPER_MODEL, (
+        "the pre-fix tree was expected to name the retired global %r: %r"
+        % (SHAPER_MODEL, pre_verdict["model"]))
+    assert now_verdict["carried"] is True, (
+        "the fixed tree still reports the healthy ladder as unresolved: %r"
+        % (now_verdict,))
+    assert now_verdict["model"] != SHAPER_MODEL, (
+        "the fixed tree still names the retired global %r" % SHAPER_MODEL)
+
+
+def test_control_a_stated_pair_is_still_honoured_verbatim():
+    """Counter-control: the ladder must NOT displace an explicit choice.
+
+    resolve_lane case 1 -- a caller who names a pair gets that pair, and if its
+    model is missing the answer is False about THAT pair, never a silent
+    substitution with the ladder's.
+    """
+    got = _current().shaper_capacity(
+        _fleet(["qwen3.5:27b"]), model=SHAPER_MODEL, ollama=SHAPER_HOST)
+    assert got["how"] == "stated"
+    assert got["model"] == SHAPER_MODEL
+    assert got["carried"] is False, (
+        "an explicitly named pair whose model is absent was not reported as "
+        "absent; the ladder must never answer for a stated pair: %r" % (got,))
