@@ -565,9 +565,21 @@ def shape_with_usage(task: str, system: str = DEFAULT_SYSTEM,
         task chars in          199
         shaped chars out       623  ->  a 3.13x expansion
 
-    The rewrite is 3.13x the input's character length, so shaping is not
-    free on the prompt side either: it ADDS prompt tokens to save completion
-    tokens. Neither side of that trade was measurable before this function.
+    THAT RATIO IS A PROPERTY OF THE TASK, NOT OF SHAPING. MEASURED 2026-12-08
+    against the same host and DEFAULT_SYSTEM, three task shapes in one session:
+
+        chars in -> chars out   ratio    shape
+        141          602         4.27x    short, instruction-shaped task
+        280          412         1.47x    medium explanatory task
+        640          341         0.53x    long repetitive task -- a SHRINK
+
+    So shaping does not always ADD prompt tokens: it can roughly HALVE a long
+    task and it can more than quadruple a short one. Both directions matter to a
+    caller budgeting frontier tokens -- the old single figure under-charges a
+    short task by more than double and over-charges a long one by ~6x, and it
+    never anticipates the shrink case at all. `expansion_x` reports the honest
+    ratio either side of 1.0, so read that number per call rather than assuming
+    a constant. Neither side of that trade was measurable before this function.
 
     The usage dict is always present and always states its own provenance:
     keys are absent when the server did not report them, never zero-filled —
