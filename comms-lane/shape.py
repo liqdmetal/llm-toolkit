@@ -250,19 +250,22 @@ def _strip_thinking(text: str) -> str:
     return text[cut:].strip()
 
 
-def shape(task: str, system: str = DEFAULT_SYSTEM, timeout: int = TIMEOUT) -> str:
+def shape(task: str, system: str = DEFAULT_SYSTEM, timeout: int = TIMEOUT,
+          model: str | None = None, ollama: str | None = None) -> str:
     """Shape a task and return ONLY the rewritten prompt.
 
     Kept as the primary entry point because ROUTING.md makes shaping a SOFT
     dependency and every existing caller expects a string. Callers that need
     to account for what shaping COSTS use shape_with_usage().
     """
-    text, _usage = shape_with_usage(task, system, timeout)
+    text, _usage = shape_with_usage(task, system, timeout, model=model,
+                                    ollama=ollama)
     return text
 
 
 def shape_with_usage(task: str, system: str = DEFAULT_SYSTEM,
-                     timeout: int = TIMEOUT) -> tuple[str, dict]:
+                     timeout: int = TIMEOUT, model: str | None = None,
+                     ollama: str | None = None) -> tuple[str, dict]:
     """Shape a task, returning the rewrite AND what producing it cost.
 
     WHY THIS EXISTS
@@ -295,9 +298,25 @@ def shape_with_usage(task: str, system: str = DEFAULT_SYSTEM,
     """
     if not enabled():
         raise ShaperUnavailable("shaping disabled by SHAPE_DISABLE")
-    preflight()
+    # MEASURED 2026-11-28: this line used to read `preflight()`, and the payload
+    # below hard-coded `MODEL`, so the `model=` and `ollama=` arguments were
+    # ACCEPTED BY preflight AND NEVER HONORED on this path. The signature
+    # promised a caller could shape against a chosen lane; the body asked a
+    # question about the module default and then generated against it. A
+    # parameter that is accepted and ignored is worse than an absent one, since
+    # the caller has read a contract that does not exist.
+    #
+    # THE COST OF THAT, measured this run: every shaping call in the fleet
+    # returned `SHAPE_SKIP` ("model 'defiant9b-abliterated:256k' is not
+    # installed") because the configured model exists on NO box, while the 5090
+    # sat idle with qwen2.5:7b and shaped the same prompt in 524 ms for 29 in /
+    # 14 out tokens. The token lever was OFF and nothing could turn it on from
+    # inside the library.
+    wanted = model or MODEL
+    where = ollama or OLLAMA
+    preflight(where, model=wanted)
     payload = {
-        "model": MODEL,
+        "model": wanted,
         "prompt": task,
         "system": system,
         "stream": False,
@@ -305,7 +324,7 @@ def shape_with_usage(task: str, system: str = DEFAULT_SYSTEM,
         "options": {"temperature": 0.2, "num_predict": 4096},
     }
     req = urllib.request.Request(
-        OLLAMA + "/api/generate",
+        where + "/api/generate",
         data=json.dumps(payload).encode(),
         headers={"Content-Type": "application/json"},
     )
@@ -317,9 +336,9 @@ def shape_with_usage(task: str, system: str = DEFAULT_SYSTEM,
             # The installed set can change between the preflight and the
             # generation, so the same contract is enforced here too: the caller
             # sees ShaperUnavailable, never a raw HTTPError.
-            _h, _p = _host_port()
+            _h, _p = _host_port(where)
             raise ShaperUnavailable(
-                f"model {MODEL!r} is not installed on {_h}:{_p} "
+                f"model {wanted!r} is not installed on {_h}:{_p} "
                 f"(HTTP 404 at generation time)") from e
         # A listed model that cannot be brought up (typically the card is full)
         # is the same contract: skip to the raw prompt, do not hard-block.
@@ -328,9 +347,9 @@ def shape_with_usage(task: str, system: str = DEFAULT_SYSTEM,
         except Exception:                                   # noqa: BLE001
             body = ""
         if _is_model_load_failure(body):
-            _h, _p = _host_port()
+            _h, _p = _host_port(where)
             raise ShaperUnavailable(
-                f"model {MODEL!r} is listed on {_h}:{_p} but could not be "
+                f"model {wanted!r} is listed on {_h}:{_p} but could not be "
                 f"loaded (HTTP {e.code}); {_load_failure_cause(body)}") from e
         raise
     raw = data.get("response", "")
@@ -339,7 +358,7 @@ def shape_with_usage(task: str, system: str = DEFAULT_SYSTEM,
     # Only report what the server actually said. `or 0` would turn an absent
     # field into a measured zero, which is the defect class this repo keeps
     # meeting: a count that is present because someone defaulted it.
-    usage = {"model": data.get("model") or MODEL, "basis": "measured"}
+    usage = {"model": data.get("model") or wanted, "basis": "measured"}
     for src, dst in (("prompt_eval_count", "prompt_tokens"),
                      ("eval_count", "completion_tokens"),
                      ("load_duration", "load_ns"),
