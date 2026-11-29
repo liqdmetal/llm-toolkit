@@ -446,7 +446,33 @@ def preflight(ollama: str | None = None, timeout: float = PROBE_TIMEOUT,
         raise ShaperUnavailable(
             f"{host}:{port} unreachable ({e.__class__.__name__})") from e
 
-    wanted = model or MODEL
+    # WHICH MODEL DOES THIS HOST ACTUALLY CARRY? MEASURED 2026-12-08 at 1d22e4a:
+    # this line used to read `wanted = model or MODEL`, and MODEL is
+    # `defiant9b-abliterated:256k` -- installed on NO host in this fleet. So a
+    # bare `preflight(host)` refused a lane that had just shaped a real task:
+    #
+    #     preflight('http://203.0.113.11:11434') -> "model 'defiant9b-...' is
+    #         not installed (2 model(s) listed)"
+    #     while SHAPE_LADDER's rung 1 for that SAME host, qwen3.5:27b, shaped
+    #     462 chars / 87 completion tokens in the same session.
+    #
+    # `resolve_lane()` was taught to walk the ladder; `preflight()` was not, so
+    # the two disagreed about which model a lane carries. It survived because
+    # every production caller passes model= explicitly and every existing
+    # bare-call test monkeypatches shape.MODEL first -- a default no caller and
+    # no test ever read.
+    #
+    # The ladder is consulted ONLY as a default: an explicit model= still wins,
+    # and a host the ladder does not name falls back to MODEL exactly as before.
+    wanted = model
+    if wanted is None:
+        here = (ollama or OLLAMA).rstrip("/")
+        for lane_host, lane_model in SHAPE_LADDER:
+            if lane_host.rstrip("/") == here:
+                wanted = lane_model
+                break
+    if wanted is None:
+        wanted = MODEL
     installed = _installed_models(ollama, timeout)
     if installed is not None and wanted not in installed:
         near = sorted(n for n in installed
