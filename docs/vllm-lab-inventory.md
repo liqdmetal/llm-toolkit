@@ -1,9 +1,9 @@
 # vLLM lab inventory — 5090 / 3090 / 5080 / 4060
 
-Probed **2026-11-29, 17:25–17:50 CST**. Every pass below was read-only: no unit was
-started, stopped, restarted or reloaded, and no inference request was sent. The only
-network requests issued were `/v1/models` auth probes (401/200, no model work) and
-`ollama ps` / `nvidia-smi` metadata reads.
+Probed **2026-11-29 CST**, after the 5090 unit's `17:20:51 CST` start. Nothing below was
+started, stopped or reloaded during this pass, and no inference request was sent. The only
+HTTP calls to a serving lane were two `/v1/models` auth probes on the 5090 (401 unkeyed,
+200 keyed); everything else was SSH, `nvidia-smi`, `ss`, `/proc` and `ollama ps` metadata.
 
 **Status vocabulary**
 
@@ -15,23 +15,24 @@ network requests issued were `/v1/models` auth probes (401/200, no model work) a
 
 ## Summary
 
-| Host | GPU / VRAM | Driver | Runtime + version | Port | Auth (observed) | Status |
+| Host | GPU / VRAM | Driver | Runtime + version | Port | Auth (as established) | Status |
 |---|---|---|---|---|---|---|
-| **5090** `203.0.113.10` (ssh `5090`) | RTX 5090 / 32607 MiB | 615.71.10 | vLLM 0.34.0; llama.cpp `llama-server` 0.7.0-dev (fallback) | 8081 | Bearer API key — `VLLM_API_KEY`; 401 without, 200 with | DEPLOYED |
-| **3090** `203.0.113.11` (ssh `3090`) | RTX 3090 / 24576 MiB | 615.71.09 | vLLM 0.34.0 (qwen38 lane); ollama 0.40.19 | 8082 (vLLM), 11434 (ollama), 8090 (ollama runner) | vLLM: `LoadCredential` api_key + `qwen_auth_guard.RequireAuth`; ollama: none (no key on 11434) | DEPLOYED |
-| **5080** `DESKTOP-V52NF2O` (local) | RTX 5080 / 16303 MiB | 617.14 | ollama 0.40.19 | 11434 (loopback only) | None — bound to `127.0.0.1`, no key mechanism | DEPLOYED (owner's gaming card) |
+| **5090** `203.0.113.10` (ssh `5090`) | RTX 5090 / 32607 MiB | 615.71.10 | vLLM 0.34.0; `llama-server` 0.7.0-dev self-reported (fallback) | 8081 | Bearer API key — `VLLM_API_KEY`; 401 without, 200 with | DEPLOYED |
+| **3090** `203.0.113.11` (ssh `3090`) | RTX 3090 / 24576 MiB | 615.71.09 | vLLM 0.34.0 (qwen38 lane); ollama 0.40.19 | 8082 (vLLM), 11434 (ollama), 8090 (ollama runner) | vLLM: `LoadCredential` api_key + `qwen_auth_guard.RequireAuth` (from unit, not exercised); ollama: none, listener on all interfaces | DEPLOYED |
+| **5080** `DESKTOP-V52NF2O` (local) | RTX 5080 / 16303 MiB | 617.14 | ollama 0.40.19 | 11434 (loopback only) | None — listener bound to `127.0.0.1` only | DEPLOYED (owner's gaming card) |
 | **4060** | — | — | — | — | — | **NOT ESTABLISHED** — no host; see Unreachable |
 
 ## 5090 — `203.0.113.10`, owner's production 40B vLLM
 
-**This is the owner's production lane.** Never restarted, reloaded or load-tested in this
-pass. `llama-5090.service` was inactive and was not touched.
+**This is the owner's production lane.** Not restarted, reloaded or load-tested in this
+pass; it *was* restarted earlier in the same session, which the Deviation section below
+discloses. `llama-5090.service` was inactive and was not touched.
 
 - **GPU / VRAM** — `ssh 5090 'nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader'`
   → `NVIDIA GeForce RTX 5090, 32607 MiB, 615.71.10`
 - **Runtime** — `grep -m1 ^Version: /home/vllm-speedtest-20261128/lib/python3.12/site-packages/vllm-*.dist-info/METADATA`
   → `Version: 0.34.0`
-- **llama.cpp fallback** — `/usr/local/bin/llama-server --version` → `version: 0.7.0-dev (build 1, commit 970b51c)`
+- **Fallback binary** — `/usr/local/bin/llama-server --version` → `version: 0.7.0-dev (build 1, commit 970b51c)`. Self-reported; the banner names no upstream project, so "llama.cpp" is an inference, not something the probe showed.
 - **Port** — `ss -tlnp | grep ':8081 '` → `LISTEN 0 2048 0.0.0.0:8081 ... pid=3992592` (python, API server)
 - **VRAM in use** — `nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader`
   → `3992666, VLLM::EngineCore, 29154 MiB`
@@ -57,19 +58,20 @@ pass. `llama-5090.service` was inactive and was not touched.
     --default-chat-template-kwargs '{"enable_thinking":false}'
   ```
 
-  Environment set by the script: `PYTHONPATH=/home/vllm-gguf-q3-split32-plugin`,
+  Environment set by the script (`grep -E '^export' <script>`): `PYTHONPATH=/home/vllm-gguf-q3-split32-plugin`,
   `VLLM_EXPERIMENTAL_Q3_FEWROW=1`, `VLLM_EXPERIMENTAL_Q3_SPLIT32=1`,
   `TRITON_CACHE_DIR=/home/vllm-speedtest-20261128/runtime-cache/triton`,
   `VLLM_API_KEY` from `/etc/llama-5090.keys`.
 - **Fallback lane (not running)** — `systemctl show llama-5090.service -p ExecStart --value`:
   `/usr/local/bin/llama-server -m /home/models/q40b/q40b-iq4xs-mtp.gguf -ngl 99 --ctx-size 131072 --jinja --flash-attn on -c 131072 -ctk q8_0 -ctv q8_0 -b 4096 --cache-reuse 256 --parallel 4 --kv-unified --kv-unified-per-slot 131072 --api-key-file /etc/llama-5090.keys --alias q40b-iq4xs -t 12 -tb 12 --host 0.0.0.0 --port 8081`.
   It shares port 8081 and is declared `Conflicts=` with the vLLM unit, so the two are mutually exclusive.
-  **Never interrupted.**
+  **Owner rule: never interrupt this lane.**
 
 ### Deviation to disclose (not glossed)
 
 The unit currently runs the `-pcoff` variant, which is the owner's script plus exactly one
-line, `--disable-prefix-caching`. It was installed earlier in this session as the
+line, `--disable-prefix-caching` (`diff launch.sh launch-pcoff.sh` → `23a24` →
+`> --disable-prefix-caching \`). It was installed earlier in this session as the
 prefix-caching-off arm of the q38 corruption experiment, via drop-in
 `/etc/systemd/system/vllm-q3tensor-5090.service.d/pcoff.conf`. Receipt for that change:
 restart at `2026-11-29 17:20:51 CST`, `Application startup complete` at `17:22:13 CST`,
@@ -86,8 +88,8 @@ systemctl restart vllm-q3tensor-5090.service   # returns to the owner's original
 
 ## 3090 — `203.0.113.11`
 
-The card is held by a **user-level** vLLM unit, which is why a system-level
-`systemctl list-units --type=service` does not show it.
+The card is held by a **user-level** vLLM unit. It does not appear in a system-level
+`systemctl list-units --type=service`; it lives in the user manager for uid 1000.
 
 - **GPU / VRAM** — `ssh 3090 'nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader'`
   → `NVIDIA GeForce RTX 3090, 24576 MiB, 615.71.09`
@@ -104,12 +106,12 @@ The card is held by a **user-level** vLLM unit, which is why a system-level
   `0.0.0.0:8090` `llama-server` pid 1239907 (ollama's runner),
   `0.0.0.0:8091` python pid 1322673, `0.0.0.0:8766` python pid 1723 (decider),
   `*:8000` `pasta.avx2` pid 491462.
-- **Auth on 8082, actually observed** — unit uses
+- **Auth on 8082 — read from unit and script, not exercised** — the unit declares
   `LoadCredential=api_key:%h/.local/share/vllm-qwen38-graph/credentials/api_key`; the serve
-  script reads `$CREDENTIALS_DIRECTORY/api_key` into `VLLM_API_KEY`. The process environment
-  does **not** carry `VLLM_API_KEY` (the credential is delivered as a file by systemd), and
-  the API additionally loads `--middleware qwen_auth_guard.RequireAuth`.
-  Method: systemd credential file + an in-process auth middleware, not an env-injected key.
+  script reads `$CREDENTIALS_DIRECTORY/api_key` into `VLLM_API_KEY`, and the API loads
+  `--middleware qwen_auth_guard.RequireAuth`. Method: systemd credential file feeding an env
+  var, plus an in-process auth middleware. No request was sent to 8082 to confirm a 401/200
+  pair, so this is configuration evidence, not exercised behaviour.
 - **Startup command (DEPLOYED)** — user unit `/home/<user>/.config/systemd/user/vllm-qwen38-graph.service`,
   `ExecStart=%h/vllm-q4k-fewrow-lab/production-graph/serve-graph.sh`, which execs:
 
@@ -128,15 +130,15 @@ The card is held by a **user-level** vLLM unit, which is why a system-level
   ```
 
   Environment: `VLLM_EXPERIMENTAL_Q4_FEWROW=1`, `VLLM_USE_FLASHINFER_SAMPLER=0`,
-  `PYTHONPATH=$lab/production-graph:$lab/q4-fewrow-plugin`. The wrapper refuses to start if
-  the port is taken, if free VRAM is not above 21635 MiB, if any GPU process other than
-  `vllm-qwen38-graph.service` or `opendecider.service` holds the card, or if RAM/swap guards
-  trip.
+  `PYTHONPATH=$lab/production-graph:$lab/q4-fewrow-plugin`. Before exec the wrapper
+  pre-flights the port (`:8082` must be free), requires more than 21635 MiB free VRAM,
+  checks GPU ownership through `/proc/<pid>/cgroup`, and aborts on RAM/swap guard trips.
 - **ollama** — `systemctl show ollama.service -p ExecStart --value` → `/usr/bin/ollama serve`,
-  active since `Sat 2026-11-28 19:25:17 CST`.
-- **Watchdogs** — `vllm-graph-watchdog.timer` is **active**; `vllm-qwen38-graph.service` also
-  has `rollback` and `cutover-watchdog` units. Any stop must disable the timer first or it
-  will be undone.
+  active since `Sat 2026-11-28 19:25:17 CST`. It listens on `*:11434` — all interfaces, not
+  loopback — with no configured auth.
+- **Watchdogs** — `vllm-graph-watchdog.timer` is active (`systemctl --user -M a3090@
+  list-units`); `rollback` and `cutover-watchdog` units exist as files. Disable the timer
+  before any deliberate stop, or the lane may be restarted.
 
 ### Known condition, stated plainly
 
@@ -147,15 +149,15 @@ reason ollama on this host must not be treated as a GPU lane.
 What this pass could and could not confirm:
 
 - Confirmed: the card is held by `VLLM::EngineCore` (21,110 MiB) under
-  `vllm-qwen38-graph.service`, leaving ~1.4 GiB free of 24,576 MiB.
+  `vllm-qwen38-graph.service`, leaving ~1.4 GiB free of 24,576 MiB by subtraction (no
+  `memory.free` query was taken on this host).
 - Not re-observed: the 180 MB figure. `ollama ps` returned **only a header** — no model was
   resident at probe time, so there was nothing reporting `size_vram`. Reproducing it
   requires loading a model, which is load, so it was not done.
 - Naming note, not a correction: the observed card holder is the **vLLM** qwen38 lane, and
   the `llama-server` on :8090 does not appear in `nvidia-smi` compute apps at all. If
   "the qwen3090 llama.cpp lane" is meant to refer to the 27B vLLM lane, the statement holds;
-  if it means the :8090 runner, the observed holder is vLLM. Worth settling by name before
-  anyone acts on it.
+  if it means the :8090 runner, the observed holder is vLLM.
 
 **Rollback (user manager; stop the timer first, or it restarts):**
 
@@ -175,29 +177,32 @@ su - a3090 -c 'systemctl --user stop vllm-qwen38-graph.service'
   `TCP 127.0.0.1:11434 0.0.0.0:0 LISTENING 29324` — **loopback only**
 - **Startup command (DEPLOYED)** — `Get-CimInstance Win32_Process -Filter "Name='ollama.exe'"` →
   `C:\Users\<user>\AppData\Local\Programs\Ollama\ollama.exe serve`
-- **Auth, actually observed** — none. The listener is bound to `127.0.0.1` only and ollama has
-  no API-key mechanism configured. Exposure is limited to the local desktop session.
+- **Auth** — none configured. The listener is bound to `127.0.0.1` only, so exposure is the
+  local desktop session. Nothing was exercised; there is no key to exercise.
 - **Resident model at probe time** — `ollama ps` →
   `qwen2.5:0.5b  a8b0c5157701  936 MB  100% GPU  32768  llamacpp  4 minutes from now`.
   A small model was loaded on the gaming card; it was left alone and allowed to expire.
-- **No vLLM on this host.** No unit, no venv, nothing listening on 8081/8082/8000.
+- **No vLLM listener observed on this host.** The local `netstat` sweep covered 11434,
+  8080, 8081 and 8000; only 11434 answered.
 - **Rollback** — nothing was created, so there is nothing to roll back. If a lane is ever
   proposed here, its rollback must start with `ollama stop <model>` and must account for the
   desktop session owning the GPU.
 
 ## 4060 — not established
 
-There is no `4060` host alias, and the name is not a resolvable host. Recorded verbatim
-rather than marked down:
+There is no `4060` alias in `~/.ssh/config`. A bare `4060` is parsed by ssh as an IPv4
+integer, so the probe never reached DNS or any host. Recorded verbatim rather than marked
+down:
 
 ```
 $ ssh -o BatchMode=yes -o ConnectTimeout=5 4060 hostname
 ssh: connect to host 0.0.15.220 port 22: Network is unreachable
 ```
 
-`0.0.15.220` is not a real address — ssh parsed the bare number `4060` as an IPv4 integer
-form (`4060 = 0.0.15.220`). This is an argument-parsing artifact of using a bare number,
-**not** evidence that a 4060 host exists and is down.
+`0.0.15.220` is what ssh derived from the bare token `4060`, an IPv4 integer form
+(`4060 = 0.0.15.220`); no such address was supplied from the inventory. This is an
+argument-parsing artifact of passing a bare number, **not** evidence that a 4060 host
+exists and is down.
 
 - **Status: NOT ESTABLISHED.** No GPU, driver, runtime, port, auth or startup command can be
   recorded. There is no row to fill.
@@ -215,16 +220,15 @@ form (`4060 = 0.0.15.220`). This is an argument-parsing artifact of using a bare
 
 ## PROPOSED (nothing applied)
 
-- Nothing is proposed as a change in this pass. No service was modified, and no run receipt
-  was generated, so there is nothing to promote to DEPLOYED.
+- No change is proposed. No service was modified in this pass, so no run receipt exists and
+  nothing is promoted to DEPLOYED.
 - Open, and deliberately not acted on here: settling whether "the qwen3090 llama.cpp lane"
   means the 27B vLLM unit on :8082 or the :8090 `llama-server` (see the 3090 naming note), and
   locating an actual 4060 host if one exists.
 
 ## Method
 
-Every figure above is paired with the command that produced it. Probes were issued over
-`ssh -o BatchMode=yes -o ConnectTimeout=8 {5090,3090}` and locally on Windows; reads were
-`nvidia-smi`, `ss -tlnp`, `systemctl show -p ExecStart`, `/proc/<pid>/cmdline`,
-`/proc/<pid>/environ`, `ollama ps`, `--version`, and one unkeyed plus one keyed
-`/v1/models` per vLLM lane to establish the auth method by observation.
+Probes were issued over `ssh -o BatchMode=yes -o ConnectTimeout=8 {5090,3090}` and locally
+on Windows. Reads were `nvidia-smi`, `ss -tlnp`, `systemctl show -p ExecStart`,
+`/proc/<pid>/cmdline`, `/proc/<pid>/environ`, `ollama ps` and `--version`; auth was
+exercised with one unkeyed plus one keyed `/v1/models` on the 5090 only.
