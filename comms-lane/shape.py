@@ -26,6 +26,23 @@ import urllib.request
 
 OLLAMA = os.environ.get("SHAPE_OLLAMA", "http://203.0.113.11:11434")
 MODEL = os.environ.get("SHAPE_MODEL", "defiant9b-abliterated:256k")
+
+#: What those two globals held at import time.
+#:
+#: MEASURED 2026-12-08: these globals are this module's own public configuration
+#: surface -- callers and tests set `shape.OLLAMA` / `shape.MODEL` by ASSIGNMENT,
+#: and the whole pre-existing test suite wires its stub servers that way. When
+#: resolve_lane was introduced at 4031532 it read `os.environ` instead, so a
+#: monkeypatched global was IGNORED: the stated-configuration branch saw nothing,
+#: fell through to the default ladder, and refused a pair that had been handed to
+#: it explicitly. 22 tests went red on that commit and the cause was invisible
+#: from the failure text, which read as "shaping returned an empty string".
+#:
+#: Keeping the import-time values means a global that still equals its default is
+#: NOT a statement -- only a changed one is. That is the difference between
+#: "nobody configured this" and "someone configured it to exactly the default".
+_OLLAMA_DEFAULT = OLLAMA
+_MODEL_DEFAULT = MODEL
 # Generation timeout only. It is generous because the shaper may emit a long
 # thinking preamble before the rewritten prompt.
 TIMEOUT = int(os.environ.get("SHAPE_TIMEOUT", "180"))
@@ -136,6 +153,33 @@ def _installed_models(ollama: str | None, timeout: float) -> set[str] | None:
     return {m.get("name") for m in doc.get("models", []) if m.get("name")}
 
 
+def _loaded_models(ollama: str | None, timeout: float) -> set[str] | None:
+    """The model names currently RESIDENT on the shaper host, or None.
+
+    MEASURED 2026-12-08, and this is the defect this function closes: the
+    owner's 3090 reported
+
+        /api/tags -> qwen3.5:27b, nomic-embed-text     (files intact)
+        /api/ps   -> {"models": []}                    (nothing resident)
+
+    The ladder chose rungs from `/api/tags` alone, so it would select a lane
+    whose 17.4 GB CPU model had to be loaded from cold on the request path —
+    against SHAPE_TIMEOUT (180 s). A lane's readiness is not its installed set.
+
+    `/api/ps` is a listing endpoint like `/api/tags`: read-only, loads nothing.
+    None is NOT an empty set — an unreadable `/api/ps` says nothing about
+    residency, and reading it as "nothing is loaded" would demote every lane to
+    a cold tie-break on a box whose ps endpoint is merely unhealthy.
+    """
+    base = (ollama or OLLAMA).rstrip("/")
+    try:
+        with urllib.request.urlopen(base + "/api/ps", timeout=timeout) as r:
+            doc = json.loads(r.read().decode())
+    except (urllib.error.URLError, urllib.error.HTTPError, OSError, ValueError):
+        return None
+    return {m.get("name") for m in doc.get("models", []) if m.get("name")}
+
+
 # How many installed names a refusal spells out before summarising the rest.
 # A refusal is read by an operator choosing a SHAPE_MODEL, so the useful part is
 # the SET; the count is kept only as a tripwire beside it.
@@ -227,7 +271,7 @@ SHAPE_NOT_LANES = {
 
 def resolve_lane(model: str | None = None, ollama: str | None = None,
                  timeout: float = PROBE_TIMEOUT, prober=None,
-                 ladder=None) -> tuple[str, str]:
+                 ladder=None, loaded_prober=None) -> tuple[str, str]:
     """Return the (host, model) pair a shaping call should actually use.
 
     THREE CASES, in this order, because they mean different things:
@@ -236,12 +280,25 @@ def resolve_lane(model: str | None = None, ollama: str | None = None,
        honoured exactly -- preflight raises its own attributable error and the
        ladder is never consulted. A ladder that silently overrode an explicit
        choice would be the same defect 8fe5021 fixed in the other direction.
-    2. SHAPE_MODEL and/or SHAPE_OLLAMA is set in the environment. Also a stated
-       configuration: resolved as one pair, no substitution.
+    2. SHAPE_MODEL/SHAPE_OLLAMA is set in the environment, OR the module globals
+       `OLLAMA`/`MODEL` have been rebound from their import-time values. Both
+       are stated configurations: resolved as one pair, no substitution. The
+       globals count because they are the module's documented configuration
+       surface -- ignoring them (as 4031532 did) is what turned an explicit lane
+       into a silent ladder fallback.
     3. Neither. This is the DEFAULT path, which is where the fleet was broken,
        so walk SHAPE_LADDER and take the first host that genuinely LISTS its
        model. "Lists" is the point: reachability alone is not enough (the .124
        host answers in 1 ms and has never had the configured model).
+
+    WARM BEFORE COLD, MEASURED 2026-12-08. A host that LISTS a model may not have
+    it RESIDENT: the 3090 listed qwen3.5:27b while `/api/ps` was empty, so a
+    ladder choosing on the installed set alone can pick a lane that then loads
+    17.4 GB from cold on the request path. So the default path ranks candidates
+    in two passes -- first a lane whose model is already loaded, then (only if
+    none is) a lane that merely lists it. An unreadable `/api/ps` is not
+    "nothing loaded": it makes every lane equal on warmth and the ladder falls
+    back to declaration order, which is the pre-existing behaviour.
 
     Every attempt is recorded and every failure is raised together. An empty
     ladder result must say WHICH pairs were tried and what each host listed --
@@ -253,18 +310,27 @@ def resolve_lane(model: str | None = None, ollama: str | None = None,
     explicit_model = model
     env_host = os.environ.get("SHAPE_OLLAMA")
     env_model = os.environ.get("SHAPE_MODEL")
+    # A module global that has been REBOUND is a statement too. This is not a
+    # convenience: `shape.OLLAMA`/`shape.MODEL` are the documented way to point
+    # this module at a lane, they are what every existing caller and test uses,
+    # and ignoring them made an explicit configuration look like an unconfigured
+    # default (see _OLLAMA_DEFAULT for the measured history).
+    global_host = OLLAMA if OLLAMA != _OLLAMA_DEFAULT else None
+    global_model = MODEL if MODEL != _MODEL_DEFAULT else None
 
     # (1) and (2): a stated pair, resolved as one -- never remapped.
-    stated_host = explicit_host or env_host
-    stated_model = explicit_model or env_model
+    stated_host = explicit_host or env_host or global_host
+    stated_model = explicit_model or env_model or global_model
     if stated_host or stated_model:
         where = stated_host or OLLAMA
         wanted = stated_model or MODEL
         preflight(where, model=wanted, timeout=max(timeout, PROBE_TIMEOUT))
         return where, wanted
 
-    # (3) the default path: measure, then choose.
+    # (3) the default path: measure, then choose -- WARM FIRST.
+    seen_loaded = loaded_prober or _loaded_models
     attempts = []
+    candidates = []
     for where, wanted in (ladder if ladder is not None else SHAPE_LADDER):
         installed = probe(where, timeout)
         if installed is None:
@@ -279,9 +345,32 @@ def resolve_lane(model: str | None = None, ollama: str | None = None,
                             f"{wanted!r} is present)")
             continue
         if wanted in installed:
-            return where, wanted
+            candidates.append((where, wanted))
+            continue
         attempts.append(f"{where} does not list {wanted!r} "
                         f"({name_installed(installed)})")
+
+    if candidates:
+        # Pass 2: prefer a lane that is already RESIDENT. Only asked when there
+        # is at least one candidate, so a healthy fleet costs one extra probe
+        # per shaped call rather than one per rung.
+        warm = []
+        for where, wanted in candidates:
+            resident = seen_loaded(where, timeout)
+            if resident is None:
+                # Cannot tell: do not claim COLD (that would demote a warm lane
+                # on an unhealthy /api/ps). Unknown warmth stays in declaration
+                # order and is named as unknown if it ends up chosen.
+                attempts.append(f"{where} residency unreadable")
+                continue
+            if wanted in resident:
+                warm.append((where, wanted))
+        if warm:
+            return warm[0]
+        # Nothing warm: fall back to the first listed lane, which is the
+        # pre-existing behaviour -- a cold start beats refusing to shape.
+        return candidates[0]
+
     raise ShaperUnavailable(
         "no shaping lane in the default ladder resolves; tried: "
         + "; ".join(attempts)
