@@ -651,6 +651,38 @@ def shape_with_usage(task: str, system: str = DEFAULT_SYSTEM,
                 f"model {wanted!r} is listed on {_h}:{_p} but could not be "
                 f"loaded (HTTP {e.code}); {_load_failure_cause(body)}") from e
         raise
+    except (TimeoutError, urllib.error.URLError) as e:
+        # A GENERATION timeout is the same contract as a dead host, and it used
+        # to escape as a bare TimeoutError. MEASURED 2026-12-08 at 5c30a96:
+        # preflight converts an unreachable host correctly, but a host that
+        # ANSWERS and then runs past `timeout` raised TimeoutError straight
+        # through this function, while ROUTING.md rule 1 tells callers to catch
+        # only ShaperUnavailable. This module's own docstring already calls an
+        # escaping exception "the exact defect" -- for HTTPError. A timeout is
+        # that same defect with a different type.
+        #
+        # ORDER MATTERS AND I GOT IT WRONG FIRST: urllib.error.HTTPError IS a
+        # URLError subclass, so an earlier generic clause swallows every 404 and
+        # 500 before the handler above can name them. Six existing tests went
+        # red on that ordering, which is exactly what they are for. This clause
+        # therefore sits AFTER the HTTPError handler, and HTTPError can never
+        # reach it.
+        #
+        # WHY IT IS REACHABLE, not theoretical: the ladder's rung 1 is CPU-bound
+        # inference. MEASURED the same session: 87.83 s and 70.64 s for one
+        # shaping call against the 180 s default, while rung 2 answered in 4.88 s
+        # and 0.50 s. A longer task or a loaded CPU crosses 180 s, and crossing
+        # it hard-blocked the work shaping exists to help.
+        _h, _p = _host_port(where)
+        if isinstance(e, TimeoutError):
+            raise ShaperUnavailable(
+                f"shaping timed out after {timeout}s on {_h}:{_p} for model "
+                f"{wanted!r} (the host answered preflight and then ran past the "
+                f"budget; retry with a larger timeout or let the ladder fall "
+                f"through)") from e
+        raise ShaperUnavailable(
+            f"{_h}:{_p} could not be reached at generation time "
+            f"({getattr(e, 'reason', e)})") from e
     raw = data.get("response", "")
     shaped = _strip_thinking(raw)
 
