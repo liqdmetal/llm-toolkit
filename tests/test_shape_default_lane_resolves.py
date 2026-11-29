@@ -83,6 +83,23 @@ FLEET = {
 }
 
 
+def _fake_sock():
+    """A context manager standing in for a live TCP connection.
+
+    Preflight asks two questions: is the host listening, then does it list the
+    model. A test that only stubs the listing still answers question one by
+    opening a socket, so it needs a real lane and fails for an unrelated reason
+    when that lane is busy or held.
+    """
+    class _S:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+    return _S()
+
+
 def _prober(fleet):
     return lambda host, timeout: fleet.get(host)
 
@@ -271,6 +288,16 @@ def test_control_the_pre_fix_default_really_skips(monkeypatch):
     # Point the module's own preflight at the measured fleet, no sockets.
     pre._installed_models = lambda ollama, timeout: FLEET.get(
         (ollama or pre.OLLAMA).rstrip("/"))
+    # AND STUB THE CONNECT, because that comment was false. MEASURED
+    # 2026-12-08: `preflight` opens a TCP connection FIRST ("is the host
+    # listening?") and only then asks `_installed_models` ("does it list the
+    # model?"). Stubbing the listing alone still dialled the host, so this arm
+    # passed only while a real 3090 was reachable and failed with
+    # "unreachable (OSError)" the moment the line was blocked -- the assertion
+    # below wants "not installed", a CONTRACT answer, and never got to ask the
+    # contract question at all.
+    monkeypatch.setattr(pre.socket, "create_connection",
+                        lambda *a, **k: _fake_sock())
     with pytest.raises(pre.ShaperUnavailable) as ei:
         pre.preflight(model=pre.MODEL)
     assert "not installed" in str(ei.value).lower()

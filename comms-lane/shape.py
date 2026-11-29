@@ -324,11 +324,53 @@ def resolve_lane(model: str | None = None, ollama: str | None = None,
     if stated_host or stated_model:
         where = stated_host or OLLAMA
         wanted = stated_model or MODEL
+        # AN INJECTED PROBER MEANS "DO NOT TOUCH THE NETWORK". MEASURED
+        # 2026-12-08: the parameter `prober` was honoured on the default path
+        # and silently ignored here, where `preflight` was called instead -- and
+        # preflight opens a socket AND fetches /api/tags. Five existing tests
+        # hand in `prober=_prober(FLEET)` precisely so no socket is needed, then
+        # failed with a message about an unreachable host instead of the answer
+        # they were testing for. Under a socket-blocking sentry they reddened
+        # with `connect -> 203.0.113.11:11434`, i.e. a hermetic unit test was
+        # dialling the 3090.
+        #
+        # Same defect class as 8fe5021: an argument accepted by the signature and
+        # not honoured by the body. A caller who injects a prober has already
+        # said how to answer "is the model present", so the answer comes from
+        # there and the liveness connect is not merely redundant, it is a
+        # different question the caller did not ask.
+        if prober is not None:
+            installed = prober(where, timeout)
+            if installed is not None and wanted not in installed:
+                raise ShaperUnavailable(
+                    f"model {wanted!r} is not installed on {where} "
+                    f"({name_installed(installed)}); an injected prober "
+                    f"answered, so this is a contract failure, not a timeout")
+            return where, wanted
         preflight(where, model=wanted, timeout=max(timeout, PROBE_TIMEOUT))
         return where, wanted
 
     # (3) the default path: measure, then choose -- WARM FIRST.
-    seen_loaded = loaded_prober or _loaded_models
+    #
+    # AN INJECTED PROBER MEANS HERMETIC, ON BOTH PASSES. MEASURED 2026-12-08:
+    # pass 1 (does the host LIST the model) honoured `prober`, but pass 2 (is it
+    # RESIDENT) fell back to `_loaded_models`, which opens a socket to
+    # `/api/ps`. So a test that injected a prober to stay off the network still
+    # dialled 203.0.113.11:11434 -- traced by a socket sentry to
+    # `test_the_default_path_resolves_on_this_fleet -> resolve_lane ->
+    # _loaded_models`. A half-hermetic seam is worse than none: the caller has
+    # stated how to answer the fleet question, and one of the two questions then
+    # ignored that statement.
+    #
+    # Warmth is UNKNOWN when only a listing prober was injected, and unknown is
+    # not cold: it makes every candidate equal, so declaration order stands --
+    # the same rule this function already applies to an unreadable `/api/ps`.
+    if loaded_prober is not None:
+        seen_loaded = loaded_prober
+    elif prober is not None:
+        seen_loaded = lambda _where, _timeout: None      # noqa: E731
+    else:
+        seen_loaded = _loaded_models
     attempts = []
     candidates = []
     for where, wanted in (ladder if ladder is not None else SHAPE_LADDER):

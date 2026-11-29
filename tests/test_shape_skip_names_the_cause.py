@@ -44,6 +44,22 @@ sys.path.insert(0, str(LANE))
 
 import shape  # noqa: E402
 
+
+class _FakeConn:
+    """A live-looking connection for `with socket.create_connection(...)`.
+
+    Preflight's first question is "is the host listening", answered by opening a
+    TCP connection. A test that only stubs the second question still needs a real
+    lane, which makes it non-hermetic and lets an unrelated outage decide the
+    result.
+    """
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
 OOM_BODY = (
     '{"error":"llama-server process has terminated: exit status 1: '
     "ggml_backend_cuda_device_get_memory: cudaMemGetInfo failed (out of memory), "
@@ -111,9 +127,19 @@ def test_the_skip_message_carries_the_derived_cause_not_a_fixed_one(monkeypatch)
     import io
     import urllib.error
 
-    monkeypatch.setattr(shape, "MODEL", "defiant9b-abliterated:256k")
+    monkeypatch.setattr(shape, "MODEL", "gguf-under-test:latest")
     monkeypatch.setattr(shape, "_installed_models",
-                        lambda *_a, **_k: {"defiant9b-abliterated:256k"})
+                        lambda *_a, **_k: {"gguf-under-test:latest"})
+    # AND STUB THE CONNECT, because the listing stub alone is not hermetic.
+    # MEASURED 2026-12-08: `preflight` asks two questions in order -- (1) is the
+    # host listening (a real `socket.create_connection`), then (2) does it list
+    # the model (the stubbed `_installed_models`). Stubbing only (2) still dialled
+    # 203.0.113.11:11434, so this arm asserted against `unreachable (OSError)`
+    # instead of the "corrupt" cause it exists to pin, and would pass or fail
+    # depending on whether a 3090 happened to be answering.
+    monkeypatch.setattr(
+        shape.socket, "create_connection",
+        lambda *a, **k: _FakeConn())
 
     def fake_urlopen(req, *_a, **_k):
         raise urllib.error.HTTPError(
