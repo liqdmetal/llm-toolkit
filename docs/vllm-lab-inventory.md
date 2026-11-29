@@ -1,9 +1,11 @@
 # vLLM lab inventory — 5090 / 3090 / 5080 / 4060
 
-Probed **2026-11-29 CST**, after the 5090 unit's `17:20:51 CST` start. Nothing below was
-started, stopped or reloaded during this pass, and no inference request was sent. The only
-HTTP calls to a serving lane were two `/v1/models` auth probes on the 5090 (401 unkeyed,
-200 keyed); everything else was SSH, `nvidia-smi`, `ss`, `/proc` and `ollama ps` metadata.
+Probed **2026-11-29 CST**, after the 5090 unit's `17:20:51 CST` start; the ollama auth
+probes were taken at `17:48 CST` (their `Date` headers say `23:48:16 GMT`). Nothing below
+was started, stopped or reloaded, and no inference request was sent. HTTP calls to serving
+lanes were metadata only: two `/v1/models` auth probes on the 5090 (401 unkeyed, 200 keyed)
+and an unauthenticated `/api/tags` against ollama on the 3090 (on-host and cross-LAN) and
+the 5080 (loopback). Everything else was SSH, `nvidia-smi`, `ss`, `/proc` and `ollama ps`.
 
 **Status vocabulary**
 
@@ -18,8 +20,8 @@ HTTP calls to a serving lane were two `/v1/models` auth probes on the 5090 (401 
 | Host | GPU / VRAM | Driver | Runtime + version | Port | Auth (as established) | Status |
 |---|---|---|---|---|---|---|
 | **5090** `203.0.113.10` (ssh `5090`) | RTX 5090 / 32607 MiB | 615.71.10 | vLLM 0.34.0; `llama-server` 0.7.0-dev self-reported (fallback) | 8081 | Bearer API key — `VLLM_API_KEY`; 401 without, 200 with | DEPLOYED |
-| **3090** `203.0.113.11` (ssh `3090`) | RTX 3090 / 24576 MiB | 615.71.09 | vLLM 0.34.0 (`vllm-qwen38-graph.service`); ollama 0.40.19 | 8082 (`vllm-qwen38-graph.service`), 11434 (ollama), 8090 (hand-started `llama-server`) | vLLM: `LoadCredential` api_key + `qwen_auth_guard.RequireAuth` (from unit, not exercised); ollama: none, listener on all interfaces | DEPLOYED |
-| **5080** `DESKTOP-V52NF2O` (local) | RTX 5080 / 16303 MiB | 617.14 | ollama 0.40.19 | 11434 (loopback only) | None — listener bound to `127.0.0.1` only | DEPLOYED (owner's gaming card) |
+| **3090** `203.0.113.11` (ssh `3090`) | RTX 3090 / 24576 MiB | 615.71.09 | vLLM 0.34.0 (`vllm-qwen38-graph.service`); ollama 0.40.19 | 8082 (`vllm-qwen38-graph.service`), 11434 (ollama), 8090 (hand-started `llama-server`) | vLLM: `LoadCredential` api_key + `qwen_auth_guard.RequireAuth` (from unit, not exercised); ollama: **none** — `200` unauthenticated `/api/tags`, confirmed from another LAN host | DEPLOYED |
+| **5080** `DESKTOP-V52NF2O` (local) | RTX 5080 / 16303 MiB | 617.14 | ollama 0.40.19 | 11434 (loopback only) | None — `200` on unauthenticated `/api/tags` (loopback only) | DEPLOYED (owner's gaming card) |
 | **4060** | — | — | — | — | — | **NOT ESTABLISHED** — no host; see Unreachable |
 
 ## 5090 — `203.0.113.10`, owner's production 40B vLLM
@@ -137,7 +139,15 @@ uid 1000.
   checks GPU ownership through `/proc/<pid>/cgroup`, and aborts on RAM/swap guard trips.
 - **ollama** — `systemctl show ollama.service -p ExecStart --value` → `/usr/bin/ollama serve`,
   active since `Sat 2026-11-28 19:25:17 CST`. It listens on `*:11434` — all interfaces, not
-  loopback — with no configured auth.
+  loopback.
+- **ollama auth — exercised, none** —
+  `curl -sS -m 5 -D - http://127.0.0.1:11434/api/tags` →
+  `HTTP/1.1 200 OK`, `Content-Type: application/json; charset=utf-8`, `Content-Length: 953`,
+  body `{"models":[{"name":"qwen3.5:27b",...`. The same request **from this workstation**
+  across the LAN: `curl -sS -m 6 -o /dev/null -w 'http_%{http_code}' http://203.0.113.11:11434/api/tags`
+  → `http_200` in `0.002s`. Reading: model listing needs no credentials from a different
+  host; other endpoints were not called, so treat the whole API as unauthenticated on the
+  LAN until someone tests or firewalls it.
 - **Watchdogs** — `vllm-graph-watchdog.timer` is active (`systemctl --user -M a3090@
   list-units`); `rollback` and `cutover-watchdog` units exist as files. Disable the timer
   before any deliberate stop, or the lane may be restarted.
@@ -153,6 +163,8 @@ What this pass could and could not confirm:
 - Confirmed: the card is held by `VLLM::EngineCore` (21,110 MiB) under
   `vllm-qwen38-graph.service`, leaving ~1.4 GiB free of 24,576 MiB by subtraction (no
   `memory.free` query was taken on this host).
+- The 17.4 GB model in the statement is identified by the ollama probe: `/api/tags` lists
+  `qwen3.5:27b` at `size: 17478556591` bytes (17.48 GB).
 - Not re-observed: the 180 MB figure. `ollama ps` returned **only a header** — no model was
   resident at probe time, so there was nothing reporting `size_vram`. Reproducing it
   requires loading a model, which is load, so it was not done.
@@ -182,8 +194,10 @@ su - a3090 -c 'systemctl --user stop vllm-qwen38-graph.service'
   `TCP 127.0.0.1:11434 0.0.0.0:0 LISTENING 29324` — **loopback only**
 - **Startup command (DEPLOYED)** — `Get-CimInstance Win32_Process -Filter "Name='ollama.exe'"` →
   `C:\Users\<user>\AppData\Local\Programs\Ollama\ollama.exe serve`
-- **Auth** — none configured. The listener is bound to `127.0.0.1` only, so exposure is the
-  local desktop session. Nothing was exercised; there is no key to exercise.
+- **Auth — exercised, none** — `curl -sS -m 5 -D - http://127.0.0.1:11434/api/tags` →
+  `HTTP/1.1 200 OK`, `Content-Length: 443`, body listing `qwen2.5:0.5b`. No credential was
+  sent and none was asked for. Exposure stays the local desktop session because the listener
+  is bound to `127.0.0.1` only; that bind, not the 200, is what limits reach.
 - **Resident model at probe time** — `ollama ps` →
   `qwen2.5:0.5b  a8b0c5157701  936 MB  100% GPU  32768  llamacpp  4 minutes from now`.
   A small model was loaded on the gaming card; it was left alone and allowed to expire.
@@ -233,5 +247,7 @@ exists and is down.
 
 Probes were issued over `ssh -o BatchMode=yes -o ConnectTimeout=8 {5090,3090}` and locally
 on Windows. Reads were `nvidia-smi`, `ss -tlnp`, `systemctl show -p ExecStart`,
-`/proc/<pid>/cmdline`, `/proc/<pid>/environ`, `ollama ps` and `--version`; auth was
-exercised with one unkeyed plus one keyed `/v1/models` on the 5090 only.
+`/proc/<pid>/cmdline`, `/proc/<pid>/environ`, `ollama ps` and `--version`. Auth was
+exercised on all three serving lanes: unkeyed plus keyed `/v1/models` on the 5090, and an
+unauthenticated `/api/tags` against ollama on the 3090 and the 5080. The 3090's vLLM on
+:8082 remains configuration evidence only — it was not called.
