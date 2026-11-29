@@ -1,15 +1,16 @@
 # Comms-lane routing policy — llm-toolkit
 
-Pipeline: user/ops prompt -> `shape.py` (defiant9b-abliterated on the 3090,
-203.0.113.11:11434 — the same local box the Rosetta review finisher uses)
--> codebuff -> frontier model (claude-haiku-5.5 / gpt-6-luna-pro).
+Pipeline: user/ops prompt -> `shape.py` (the shaping ladder in `shape.py`'s
+`SHAPE_LADDER`: rung 1 `qwen3.5:27b` on the 3090 at 203.0.113.11:11434 — the
+same local box the Rosetta review finisher uses — then rung 2 the desktop's
+`qwen2.5:0.5b`) -> codebuff -> frontier model (claude-haiku-5.5 / gpt-6-luna-pro).
 
 ## Route rules (precedence top-down)
 
 | Prompt class | Route |
 |---|---|
 | Reasoning-heavy / sensitive / creative analysis | LOCAL HERETIC MODELS — see the measured availability note below. Frontier not needed; refusals impossible if the model has no guardrails. |
-| Frontier-only capability (Claude Code / codebuff work, long-context cross-check, model the locals can't do at all) | **Shaped** via `shape.py` first: task -> defiant9b-abliterated -> neutral decomposable prompt -> codebuff. Never send a raw emotional/adversarial ask. |
+| Frontier-only capability (Claude Code / codebuff work, long-context cross-check, model the locals can't do at all) | **Shaped** via `shape.py` first: task -> the ladder's first answering rung (MEASURED 2026-12-08: `qwen3.5:27b` on the 3090) -> neutral decomposable prompt -> codebuff. Never send a raw emotional/adversarial ask. |
 | Policy / terms / safety questions aimed AT the frontier model | Raw, unshaped. Do not shape policy questions — the answer must be the model's own. |
 | Anything with byte-exact verifier (miner kernels, gates, golden tests) | Route to forge/q38 and let the GATE decide truth, not the model. Shaping optional. **If q38 is DOWN (measured 2026-11-28: :8081 refused every connect), the gate still decides truth — it runs locally or on the 3090. There is no billed-lane substitute for a verifier run: a frontier model's opinion is not a gate result, and paying for one is the expensive direction this policy exists to prevent.** |
 
@@ -41,9 +42,28 @@ them to their far end so one card is not counted twice. Only `3090-defiant`
 reports a busy count, so it is the only lane whose spare capacity is ESTABLISHED;
 the two unreadable ones are "not counted as free", never "idle".
 
-Sensitive reasoning therefore routes to the **3090**, which holds
-`defiant9b-abliterated:256k` (what `shape.py` already defaults to). The 5090 is
-not a heretic box today; it holds small Qwen and a vision model.
+Sensitive reasoning therefore routes to the **3090**, the only box whose ollama
+answers (MEASURED 2026-12-08: `qwen3.5:27b`, `nomic-embed-text:latest`) — and
+that 27B is `SHAPE_LADDER`'s rung 1. It does **not** hold
+`defiant9b-abliterated:256k`, which this paragraph used to claim it did, and
+which `shape.py` used to default to. The 5090 is not a heretic box today; it
+holds small Qwen and a vision model.
+
+**Do not name a shaper model from memory.** Until 2026-12-08 this section, the
+pipeline line at the top and the frontier route rule all named
+`defiant9b-abliterated:256k` as `shape.py`'s default. `shape.py`'s ladder had
+already moved to `qwen3.5:27b`, and the 3090 has never listed the abliterated
+model since the fleet change. A reader following this document literally, with
+`SHAPE_MODEL=defiant9b-abliterated:256k`, got
+
+    SHAPE_SKIP: model 'defiant9b-abliterated:256k' is not installed on
+    203.0.113.11:11434 (2 model(s) listed: ...)
+
+and an **exit 0** — so rule 1's soft dependency turned the token lever OFF
+silently, which is the exact defect the ladder was added to end. The ladder is
+the authority for which model shapes; this document describes it rather than
+restating a model name. `tests/test_routing_shaper_names_the_ladder.py` fails
+when these three places and `SHAPE_LADDER` disagree.
 
 The latency figures live in the probe's output, not in this table. A hard-coded
 millisecond in a policy document is a number no instrument reproduces once the
@@ -73,8 +93,8 @@ generation, so it cannot evict a resident model or change what it measures.
 ## Hard rules
 
 1. `.shape.py` is a **soft** dependency: shaper failure falls through to the
-   raw task (`exit 1` -> caller uses original). Frontline work must never
-   hard-block on the 3090.
+   raw task (`SHAPE_SKIP` on stdout, **exit 0** — MEASURED). Frontline work must
+   never hard-block on the 3090.
 2. Shaping is NOT a bypass. It removes tripwire framing only. If the frontier
    model still refuses, the refusal is the truthful answer — record it, don't
    fight it.
