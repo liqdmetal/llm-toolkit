@@ -11,11 +11,14 @@ each engine afresh and report its engine, model, workload, concurrency, and
 residency together. A difference in model, quantization, hardware, prompt,
 output length, or cache state prevents an apples-to-apples engine comparison.
 
-The program requires Python 3 and `nvidia-smi` on the GPU host. It accepts an
+The program requires Python 3 and `nvidia-smi` on the GPU host. For local GPU
+telemetry, use a numeric loopback endpoint such as `127.0.0.1`, not `localhost`.
+It accepts an
 API key from an environment variable named by `--api-key-env`, never a URL or
 command-line secret. For the 5090, SSH must be available in batch mode, the
 endpoint must be a numeric IP, and the SSH host or alias must resolve to that
-IP in SSH configuration. An endpoint listener must have one unambiguous
+IP in SSH configuration. The remote host needs `ip` from iproute2, and the
+endpoint IP must actually be assigned there. An endpoint listener must have one unambiguous
 ownership chain to the selected GPU's compute process. The process-memory
 reading includes its weights, KV cache, and workspace; it is not a weight-only
 measurement. It does not identify other model processes on the device.
@@ -30,9 +33,14 @@ raises `ResidencyUnmeasured` (exit 4) and emits no throughput receipt.
 
 The JSON receipt reports server-provided prompt and completion token counts,
 median time from dispatch to the first generated content/reasoning chunk,
-and aggregate output tokens divided by batch wall time. Concurrency is the
-declared number of scheduled client workers, not proof of simultaneous GPU
-execution; the receipt reports the peak scheduled workers too. The approximate
+and aggregate output tokens divided by batch wall time. It verifies that the
+declared concurrency was reached by overlapping client request intervals and
+reports the peak number in flight. It also reports the seconds and fraction
+of batch wall time spent at declared concurrency: startup, ramp-up, and a tail
+when requests finish can reduce that fraction. It refuses to emit throughput
+unless the declared concurrency is maintained for at least 90% of batch wall
+time; the accepted throughput still includes any remaining startup and tail.
+Client request overlap is not proof of simultaneous GPU execution. The approximate
 decode rate uses `(completion tokens - 1) / (last generated chunk time - first
 generated chunk time)` per request, then takes the median. A stream chunk can
 contain multiple tokens and network buffering shifts these timestamps, so
@@ -48,7 +56,9 @@ meaning unmeasured rather than zero.
 Every request must contain a complete residency sample. The sample interval
 and cold or warm state should accompany comparisons. The
 default prompt and temperature are deterministic settings, not a guarantee of
-identical tokens across engines. Partial or invalid streams fail the run.
+identical tokens across engines. Partial streams, changing response IDs,
+multiple or nonzero choice indexes, and unsupported finish reasons fail the
+run. Each request records whether it ended with `stop` or `length`.
 
 For a local Ollama run on GPU 0 (this will load the chosen model):
 
@@ -78,7 +88,7 @@ quantization, so retain those facts separately when comparing runs.
 
 | Engine | GPU | Model | State | Declared concurrency | Prompt / output tokens | Median TTFT | Approx. median decode | Batch throughput | Model VRAM / size | Sampled peak device VRAM | Sampled peak power / temp |
 |---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Ollama 0.40.19 | RTX 5080 | qwen2.5:0.5b | Warm | 1 | 120 / 768 | 19.7 ms | 520.4 tok/s | 502.6 output tok/s | 0.936 / 0.936 GB | 3.063 GB | 131.59 W / 57 °C |
+| Ollama 0.40.19 | RTX 5080 | qwen2.5:0.5b | Warm, provisional | 1 | 120 / 768 | 19.7 ms | 520.4 tok/s | 502.6 output tok/s | 0.936 / 0.936 GB | 3.063 GB | 131.59 W / 57 °C |
 | vLLM | RTX 5090 | q40b-q3k 40B | Not measured | — | — | — | — | — | — | — | — |
 
 The Ollama row is a fresh run on 2026-11-29: `qwen2.5:0.5b` Q4_K_M,
@@ -90,6 +100,12 @@ samples were captured. The model was already warm from an earlier run. GPU
 totals include the Windows desktop and other processes. Windows reported only
 the RTX 5080 display adapter on this host. The full receipt is
 [`ollama-5080-qwen2.5-0.5b-2026-11-29.json`](baselines/ollama-5080-qwen2.5-0.5b-2026-11-29.json).
+That earlier receipt is provisional: it did not record finish reasons or
+response identity, so it cannot establish that the stream passed the current
+integrity checks. The three sequential recorded request durations total
+1.524299 seconds out of 1.5279285 seconds of batch wall time, about 99.76% at
+concurrency 1. This coverage is reconstructed from the receipt, not measured
+by the current overlap checker.
 
 No inference load was authorized for the production 5090 vLLM endpoint, so
 its TTFT, prompt and output token counts, decode rate, batch throughput,

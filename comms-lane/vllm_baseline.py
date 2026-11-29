@@ -110,6 +110,9 @@ def ollama_residency(base_url, model, timeout):
 REMOTE_GPU_PROBE = r'''
 import ipaddress,json,os,re,subprocess,sys
 port=int(sys.argv[1]); index=int(sys.argv[2]); endpoint=ipaddress.ip_address(sys.argv[3])
+interfaces=json.loads(subprocess.check_output(['ip','-json','address','show'],text=True,timeout=8))
+addresses={ipaddress.ip_address(a['local']) for i in interfaces for a in i.get('addr_info',[]) if a.get('local')}
+if endpoint not in addresses: raise RuntimeError('endpoint IP is not assigned to the GPU host')
 def query(args):
  return subprocess.check_output(['nvidia-smi']+args,text=True,timeout=8).strip().splitlines()
 gpu=query(['--query-gpu=index,uuid,name,memory.used,power.draw,temperature.gpu','--format=csv,noheader,nounits'])
@@ -177,11 +180,14 @@ def gpu_probe(url, gpu_host, gpu_index, timeout):
         raise BenchmarkError("--gpu-index is required with --gpu-host")
     host = url.hostname
     if gpu_host == "local":
-        if host not in ("127.0.0.1", "::1", "localhost"):
+        try:
+            local_endpoint = ipaddress.ip_address(host)
+        except ValueError as exc:
+            raise BenchmarkError("local GPU attribution requires a numeric loopback endpoint") from exc
+        if not local_endpoint.is_loopback:
             raise BenchmarkError("local telemetry cannot attest to a remote endpoint")
         if os.name != "nt":
-            endpoint_ip = "127.0.0.1" if host == "localhost" else host
-            ipaddress.ip_address(endpoint_ip)
+            endpoint_ip = str(local_endpoint)
             cmd = [sys.executable, "-c", REMOTE_GPU_PROBE, str(url.port or (443 if url.scheme == "https" else 80)), str(gpu_index), endpoint_ip]
         else:
             cmd = ["nvidia-smi", "--query-gpu=index,uuid,name,memory.used,power.draw,temperature.gpu", "--format=csv,noheader,nounits"]
@@ -190,11 +196,14 @@ def gpu_probe(url, gpu_host, gpu_index, timeout):
             endpoint_ip = str(ipaddress.ip_address(host))
         except ValueError as exc:
             raise BenchmarkError("remote GPU attribution requires a numeric endpoint IP") from exc
-        if gpu_host.lower() != host.lower():
-            cfg = subprocess.run(["ssh", "-G", "--", gpu_host], capture_output=True, text=True, timeout=10, check=True)
-            resolved = [line.split(None, 1)[1] for line in cfg.stdout.splitlines() if line.lower().startswith("hostname ")]
-            if len(resolved) != 1 or resolved[0].lower() != host.lower():
-                raise BenchmarkError("SSH host must resolve through ssh config to the endpoint hostname")
+        cfg = subprocess.run(["ssh", "-G", "--", gpu_host], capture_output=True, text=True, timeout=10, check=True)
+        resolved = [line.split(None, 1)[1] for line in cfg.stdout.splitlines() if line.lower().startswith("hostname ")]
+        try:
+            config_ip = ipaddress.ip_address(resolved[0]) if len(resolved) == 1 else None
+        except ValueError:
+            config_ip = None
+        if config_ip != ipaddress.ip_address(endpoint_ip):
+            raise BenchmarkError("SSH host must resolve through ssh config to the endpoint IP")
         script = "python3 -c " + shlex.quote(REMOTE_GPU_PROBE) + " " + str(url.port or (443 if url.scheme == "https" else 80)) + " " + str(gpu_index) + " " + shlex.quote(endpoint_ip)
         cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "--", gpu_host, script]
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=min(timeout, 15), check=True)
@@ -218,13 +227,14 @@ def read_stream(base_url, model, prompt, max_tokens, api_key, timeout):
     start = time.monotonic()
     first = last = None
     usage = None
-    finished = False
+    finish_reason = None
+    response_id = None
     seen_model = False
     done = False
     data = []
     with request(endpoint_url(base_url, "/v1/chat/completions"), payload, api_key, timeout) as response:
         def dispatch():
-            nonlocal first, last, usage, finished, done, seen_model
+            nonlocal first, last, usage, finish_reason, response_id, done, seen_model
             if not data: return
             raw = "\n".join(data)
             data.clear()
@@ -234,18 +244,43 @@ def read_stream(base_url, model, prompt, max_tokens, api_key, timeout):
             event = json.loads(raw)
             if not isinstance(event, dict) or event.get("error"):
                 raise BenchmarkError("endpoint returned an error event")
+            event_id = event.get("id")
+            if event_id is not None:
+                if not isinstance(event_id, str) or not event_id:
+                    raise BenchmarkError("response ID is invalid")
+                if response_id is not None and event_id != response_id:
+                    raise BenchmarkError("response ID changed during the stream")
+                response_id = event_id
             if event.get("model") is not None:
                 if event["model"] != model:
                     raise BenchmarkError("response model differs from requested model")
                 seen_model = True
             if isinstance(event.get("usage"), dict): usage = event["usage"]
-            for choice in event.get("choices") or []:
+            choices = event.get("choices")
+            if choices is None:
+                choices = []
+            if not isinstance(choices, list) or len(choices) > 1:
+                raise BenchmarkError("stream has multiple or invalid choices")
+            for choice in choices:
+                if not isinstance(choice, dict):
+                    raise BenchmarkError("stream choice is invalid")
+                index = choice.get("index")
+                if index is not None and (isinstance(index, bool) or not isinstance(index, int) or index != 0):
+                    raise BenchmarkError("stream choice index is not zero")
                 delta = choice.get("delta") or {}
+                if not isinstance(delta, dict):
+                    raise BenchmarkError("stream delta is invalid")
+                reason = choice.get("finish_reason")
+                if finish_reason is not None and (delta or reason is not None):
+                    raise BenchmarkError("stream continued after finish")
                 if any(delta.get(field) for field in ("content", "reasoning", "reasoning_content", "tool_calls")):
                     now = time.monotonic()
                     if first is None: first = now
                     last = now
-                if choice.get("finish_reason") is not None: finished = True
+                if reason is not None:
+                    if reason not in ("stop", "length"):
+                        raise BenchmarkError("stream returned an unsupported finish reason")
+                    finish_reason = reason
         for raw_line in response:
             line = raw_line.decode("utf-8", "strict").rstrip("\r\n")
             if not line:
@@ -256,14 +291,47 @@ def read_stream(base_url, model, prompt, max_tokens, api_key, timeout):
                 data.append(part[1:] if part.startswith(" ") else part)
         dispatch()
     end = time.monotonic()
-    if not done or not finished or first is None or last is None:
+    if not done or finish_reason is None or first is None or last is None:
         raise BenchmarkError("stream did not produce a complete answer")
     if not isinstance(usage, dict):
         raise BenchmarkError("stream omitted token usage")
     p, o = usage.get("prompt_tokens"), usage.get("completion_tokens")
     if any(isinstance(x, bool) or not isinstance(x, int) or x < 0 for x in (p, o)):
         raise BenchmarkError("stream omitted valid prompt or completion token counts")
-    return {"ttft_seconds": first-start, "prompt_tokens": p, "output_tokens": o, "decode_seconds": last-first, "request_seconds": end-start, "response_model_verified": seen_model, "_started": start, "_ended": end}
+    return {"ttft_seconds": first-start, "prompt_tokens": p, "output_tokens": o, "decode_seconds": last-first, "request_seconds": end-start, "finish_reason": finish_reason, "response_model_verified": seen_model, "_started": start, "_ended": end}
+
+
+def request_overlap(results, declared):
+    """Measure client in-flight overlap; ends precede starts at the same instant."""
+    events = []
+    for result in results:
+        start, end = result["_started"], result["_ended"]
+        if not math.isfinite(start) or not math.isfinite(end) or end <= start:
+            raise BenchmarkError("request interval is invalid")
+        events.extend(((start, 1), (end, -1)))
+    events.sort()
+    active = peak = 0
+    last = events[0][0]
+    full_time = 0.0
+    for instant, change in events:
+        if active == declared:
+            full_time += instant - last
+        active += change
+        peak = max(peak, active)
+        last = instant
+    if peak != declared:
+        raise BenchmarkError("requests did not reach declared client concurrency")
+    return peak, full_time
+
+
+def concurrency_coverage(full_time, wall_seconds):
+    """Require most of the full batch, including startup and tail, at load."""
+    if not math.isfinite(full_time) or not math.isfinite(wall_seconds) or full_time < 0 or wall_seconds <= 0:
+        raise BenchmarkError("invalid concurrency coverage interval")
+    fraction = full_time / wall_seconds
+    if fraction < 0.90:
+        raise BenchmarkError("declared concurrency was sustained for less than 90% of batch wall time")
+    return fraction
 
 
 def summarize(results, telemetry, concurrency, wall_seconds, engine, model):
@@ -387,10 +455,15 @@ def run_benchmark(args):
                "sampled_peak_temperature_c": peak("temperature_c"), "sample_count": len(gpus), "failed_sample_count": len(failures)}
     if peak_active != args.concurrency:
         raise BenchmarkError("declared client concurrency was not offered")
+    peak_inflight, full_time = request_overlap(results, args.concurrency)
+    coverage = concurrency_coverage(full_time, end - start)
     for result in results:
         del result["_started"], result["_ended"]
     result = summarize(results, {"residency": residency, "gpu": gpu}, args.concurrency, end-start, args.engine, args.model)
     result["peak_scheduled_client_workers"] = peak_active
+    result["peak_inflight_requests"] = peak_inflight
+    result["seconds_at_declared_concurrency"] = full_time
+    result["fraction_of_batch_at_declared_concurrency"] = coverage
     result["endpoint"] = args.base_url
     result["recorded_at_utc"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
     result["requested_requests"] = args.requests
@@ -425,6 +498,9 @@ def main(argv=None):
     except ResidencyUnmeasured as exc:
         print(f"ResidencyUnmeasured: {exc}", file=sys.stderr)
         return 4
+    except BenchmarkError as exc:
+        print(f"BenchmarkError: {exc}", file=sys.stderr)
+        return 1
     except Exception as exc:
         print(f"BenchmarkError: {type(exc).__name__}", file=sys.stderr)
         return 1

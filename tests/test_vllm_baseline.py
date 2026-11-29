@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 from pathlib import Path
 import sys
@@ -104,6 +105,94 @@ def measured_gpu(*_args):
 
 
 class BaselineTests(unittest.TestCase):
+    def test_short_overlap_cannot_produce_a_throughput_receipt(self):
+        with FakeInference(target_concurrency=2) as server:
+            with mock.patch.object(bench, 'gpu_probe', side_effect=measured_gpu), \
+                 mock.patch.object(bench, 'request_overlap', return_value=(2, 0.001)):
+                with self.assertRaisesRegex(bench.BenchmarkError, '90%'):
+                    bench.run_benchmark(args_for(server.base_url))
+
+    def test_concurrency_coverage_threshold_boundaries(self):
+        self.assertAlmostEqual(bench.concurrency_coverage(0.9, 1.0), 0.9)
+        self.assertAlmostEqual(bench.concurrency_coverage(0.901, 1.0), 0.901)
+        with self.assertRaises(bench.BenchmarkError):
+            bench.concurrency_coverage(0.899, 1.0)
+
+    def test_serialized_requests_do_not_claim_declared_concurrency(self):
+        gate = threading.Lock()
+        active = 0
+        peak = 0
+        def stream(*_args):
+            nonlocal active, peak
+            with gate:
+                active += 1
+                peak = max(peak, active)
+                started = time.monotonic()
+                time.sleep(0.10)
+                ended = time.monotonic()
+                active -= 1
+            return {'ttft_seconds': 0.01, 'prompt_tokens': 7, 'output_tokens': 2,
+                    'decode_seconds': 0.05, 'request_seconds': ended-started,
+                    'response_model_verified': True, '_started': started, '_ended': ended}
+        with mock.patch.object(bench, 'gpu_probe', side_effect=measured_gpu), \
+             mock.patch.object(bench, 'read_stream', side_effect=stream):
+            with self.assertRaises(bench.BenchmarkError):
+                bench.run_benchmark(args_for('http://127.0.0.1:12345'))
+        self.assertEqual(peak, 1)
+
+    def test_invalid_finish_reasons_are_not_success(self):
+        for reason in ('content_filter', 'error', 'unexpected'):
+            events = [
+                {'id': 'same', 'model': 'synthetic-model', 'choices': [
+                    {'index': 0, 'delta': {'content': 'partial'}, 'finish_reason': reason}]},
+                {'id': 'same', 'model': 'synthetic-model', 'choices': [],
+                 'usage': {'prompt_tokens': 7, 'completion_tokens': 2}},
+            ]
+            raw = ''.join('data: ' + json.dumps(event) + '\n\n' for event in events)
+            raw += 'data: [DONE]\n\n'
+            with self.subTest(reason=reason), mock.patch.object(bench, 'request', return_value=io.BytesIO(raw.encode())):
+                with self.assertRaises(bench.BenchmarkError):
+                    bench.read_stream('http://stub', 'synthetic-model', 'x', 8, None, 3)
+
+    def test_stop_and_length_finish_reasons_are_recorded(self):
+        for reason in ('stop', 'length'):
+            event = {'id': 'same', 'model': 'synthetic-model', 'choices': [
+                {'index': 0, 'delta': {'content': 'x'}, 'finish_reason': reason}],
+                'usage': {'prompt_tokens': 7, 'completion_tokens': 2}}
+            raw = 'data: ' + json.dumps(event) + '\n\ndata: [DONE]\n\n'
+            with self.subTest(reason=reason), mock.patch.object(bench, 'request', return_value=io.BytesIO(raw.encode())):
+                result = bench.read_stream('http://stub', 'synthetic-model', 'x', 8, None, 3)
+                self.assertEqual(result['finish_reason'], reason)
+
+    def test_different_response_ids_and_choice_indexes_are_rejected(self):
+        first = {'id': 'one', 'model': 'synthetic-model', 'choices': [
+            {'index': 0, 'delta': {'content': 'first'}, 'finish_reason': None}]}
+        for second_id, second_index in [('two', 0), ('one', 1), ('one', True)]:
+            second = {'id': second_id, 'model': 'synthetic-model', 'choices': [
+                {'index': second_index, 'delta': {'content': 'second'}, 'finish_reason': 'stop'}],
+                'usage': {'prompt_tokens': 7, 'completion_tokens': 2}}
+            raw = ''.join('data: ' + json.dumps(event) + '\n\n' for event in (first, second)) + 'data: [DONE]\n\n'
+            with self.subTest(id=second_id, index=second_index), mock.patch.object(bench, 'request', return_value=io.BytesIO(raw.encode())):
+                with self.assertRaises(bench.BenchmarkError):
+                    bench.read_stream('http://stub', 'synthetic-model', 'x', 8, None, 3)
+
+    def test_multiple_choices_are_rejected_but_empty_usage_choice_is_valid(self):
+        first = {'model': 'synthetic-model', 'choices': [
+            {'index': 0, 'delta': {'content': 'x'}, 'finish_reason': None}]}
+        good = {'model': 'synthetic-model', 'choices': [
+            {'index': 0, 'delta': {'content': 'y'}, 'finish_reason': 'stop'}]}
+        usage = {'model': 'synthetic-model', 'choices': [],
+                 'usage': {'prompt_tokens': 7, 'completion_tokens': 2}}
+        bad = {**good, 'choices': good['choices'] * 2}
+        for second, raises in ((good, False), (bad, True)):
+            raw = ''.join('data: ' + json.dumps(event) + '\n\n' for event in (first, second, usage)) + 'data: [DONE]\n\n'
+            with self.subTest(raises=raises), mock.patch.object(bench, 'request', return_value=io.BytesIO(raw.encode())):
+                if raises:
+                    with self.assertRaises(bench.BenchmarkError):
+                        bench.read_stream('http://stub', 'synthetic-model', 'x', 8, None, 3)
+                else:
+                    self.assertEqual(bench.read_stream('http://stub', 'synthetic-model', 'x', 8, None, 3)['finish_reason'], 'stop')
+
     def test_refusal_is_a_distinct_exception_before_any_production_request(self):
         with mock.patch.object(bench, 'request', side_effect=AssertionError('network attempted')), \
              mock.patch.object(bench, 'gpu_probe', side_effect=AssertionError('probe attempted')):
@@ -242,6 +331,10 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual(server.requests, 2)
         self.assertEqual(server.max_active, 2)
         self.assertEqual(result['declared_concurrency'], 2)
+        self.assertEqual(result['peak_inflight_requests'], 2)
+        self.assertGreater(result['seconds_at_declared_concurrency'], 0)
+        self.assertGreater(result['fraction_of_batch_at_declared_concurrency'], 0)
+        self.assertLessEqual(result['fraction_of_batch_at_declared_concurrency'], 1)
         self.assertEqual(result['completed_requests'], 2)
         self.assertEqual(result['prompt_tokens'], 14)
         self.assertEqual(result['output_tokens'], 4)
