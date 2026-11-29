@@ -653,20 +653,90 @@ def shape_with_usage(task: str, system: str = DEFAULT_SYSTEM,
     return shaped, usage
 
 
+#: The CLI's ONE argument parser, as a pure function of argv.
+#:
+#: WHY THIS EXISTS. The block below used to read its task as
+#:
+#:     if "--system-file" in sys.argv: ... task = sys.argv[i + 2]
+#:     else:                           task = sys.argv[1]
+#:
+#: so it knew exactly one flag and took argv[1] as the task no matter what it
+#: was. MEASURED 2026-12-08 at 0906e53 by driving the real block with a patched
+#: shaper: `shape.py --model qwen3.5:27b --ollama URL "summarize the rule"`
+#: shaped the literal string `'--model'`. The library had accepted `model=` and
+#: `ollama=` since test_shape_lane_argument_is_honored.py, and the CLI passed
+#: neither while rejecting neither -- so an operator writing the obvious command
+#: got a rewrite of a flag, from the default lane, exit 0, and ROUTING.md rule 1
+#: tells every caller that exit 0 means the rewrite is good. A typo behaved the
+#: same way: `--sytem-file x "task"` shaped `'--sytem-file'`.
+#:
+#: Shaping exists to spend local tokens to save frontier tokens. Rewriting a
+#: flag spends them to save nothing, and if a caller applies the result (as
+#: nous_ab.py does with `if s: text = s`) it REPLACES a real prompt with a
+#: paraphrase of `--model`. That is the lever off in the most expensive
+#: direction, so this is a token bug, not a cosmetic one.
+#:
+#: Returns (task, system_path, model, ollama, error). `error` is a message for
+#: stderr or None; a caller that gets an error must exit non-zero so rule 1
+#: falls back to the original prompt.
+_TAKES_VALUE = ("--system-file", "--model", "--ollama")
+
+
+def _parse_cli(argv):
+    task = None
+    system_path = None
+    model = None
+    ollama = None
+    i = 1
+    while i < len(argv):
+        arg = argv[i]
+        if arg.startswith("-") and arg != "-":
+            if arg not in _TAKES_VALUE:
+                return None, None, None, None, (
+                    "unrecognised option %r; shape.py accepts %s and one task"
+                    % (arg, ", ".join(_TAKES_VALUE)))
+            if i + 1 >= len(argv):
+                return None, None, None, None, (
+                    "option %r needs a value" % (arg,))
+            value = argv[i + 1]
+            if arg == "--system-file":
+                system_path = value
+            elif arg == "--model":
+                model = value
+            else:
+                ollama = value
+            i += 2
+            continue
+        if task is not None:
+            return None, None, None, None, (
+                "more than one task given: %r and %r; quote a task containing "
+                "spaces" % (task, arg))
+        task = arg
+        i += 1
+    if task is None:
+        return None, None, None, None, "no task given"
+    return task, system_path, model, ollama, None
+
+
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print("usage: shape.py [--system-file FILE] <task>", file=sys.stderr)
+    task, _system_path, _model, _ollama, _err = _parse_cli(sys.argv)
+    if _err is not None:
+        print("usage: shape.py [--system-file FILE] [--model NAME] "
+              "[--ollama URL] <task>", file=sys.stderr)
+        print(f"SHAPE_ARGS: {_err}", file=sys.stderr)
         sys.exit(2)
     system = DEFAULT_SYSTEM
-    if "--system-file" in sys.argv:
-        i = sys.argv.index("--system-file")
-        with open(sys.argv[i + 1], encoding="utf-8") as f:
-            system = f.read()
-        task = sys.argv[i + 2]
-    else:
-        task = sys.argv[1]
+    if _system_path is not None:
+        try:
+            with open(_system_path, encoding="utf-8") as f:
+                system = f.read()
+        except OSError as e:
+            print(f"SHAPE_ARGS: cannot read --system-file {_system_path!r}: {e}",
+                  file=sys.stderr)
+            sys.exit(2)
     try:
-        text, usage = shape_with_usage(task, system)
+        text, usage = shape_with_usage(task, system, model=_model,
+                                       ollama=_ollama)
     except ShaperUnavailable as e:
         # Soft dependency: callers use their original prompt.
         print(f"SHAPE_SKIP: {e}", file=sys.stderr)
