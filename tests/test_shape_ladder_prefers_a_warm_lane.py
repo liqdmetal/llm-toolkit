@@ -48,6 +48,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import unittest
 
 import pytest
 
@@ -78,6 +79,57 @@ LADDER = (
 
 def _tags(host, timeout):
     return TAGS.get(host)
+
+
+@pytest.fixture(autouse=True)
+def _no_lane_is_ever_contacted(monkeypatch):
+    """Stub `shape.preflight` for EVERY test in this file.
+
+    MEASURED 2026-12-08, and this is a defect I shipped in the first version of
+    this file: `resolve_lane`'s stated-configuration branch (an explicit
+    model=/ollama=, or SHAPE_* in the environment) calls `preflight(...)`, and
+    preflight is the ONE network call in that path -- it fetches `/api/tags` from
+    the host. So two arms here
+
+        test_an_explicit_choice_is_never_displaced_by_warmth
+        test_a_shape_env_pair_is_never_displaced_by_warmth
+
+    reached `preflight` for real. A socket spy recorded the attempt:
+
+        connect -> ('203.0.113.11', 11434)   # the 3090
+
+    That is a unit test opening a connection to a live inference lane -- the
+    owner had a request hold on that host at the time, and a test that touches a
+    lane is a test that can be slow, flaky, or wrong for reasons that have
+    nothing to do with the code under test.
+
+    Stubbing it here rather than in the two arms is deliberate: an autouse
+    fixture cannot be forgotten by the NEXT arm someone adds, which is how this
+    one got in. The probe used by every other arm (`prober=_tags`) was already a
+    pure dict lookup, so no test in this file needs a socket.
+    """
+    monkeypatch.setattr(
+        shape, "preflight",
+        lambda where, model=None, timeout=None: None)
+
+
+def test_the_no_network_fixture_is_actually_installed():
+    """GUARD. The fixture above is the only thing standing between this file and
+    a live lane, so its presence is itself pinned.
+
+    MEASURED 2026-12-08: without it, two arms in this very file reached real
+    `preflight` and a socket spy recorded `connect -> ('203.0.113.11', 11434)`
+    -- the 3090, while the owner had a request hold on that host. Deleting the
+    fixture (or a refactor that stops applying it) would silently restore that
+    behaviour, and every other arm here would still pass.
+    """
+    assert shape.preflight.__name__ == "<lambda>", (
+        "shape.preflight is %r, not the stub: the no-network fixture is not "
+        "applied, so an arm in this file can reach a live inference lane"
+        % (shape.preflight,))
+    assert shape.preflight("http://203.0.113.11:11434") is None, (
+        "the stub must answer without doing I/O; returning anything else means "
+        "it is not the stub")
 
 
 def _resolve(**kw):
@@ -144,8 +196,6 @@ def test_an_explicit_choice_is_never_displaced_by_warmth():
     assert (host, model) == (HOST_COLD, "qwen3.5:27b"), (
         "an explicit lane was reordered by residency, which would hand back a "
         "rewrite from a model the caller did not choose")
-
-
 def test_a_shape_env_pair_is_never_displaced_by_warmth(monkeypatch):
     """GUARD. SHAPE_* is configuration, not a hint."""
     monkeypatch.setenv("SHAPE_OLLAMA", HOST_COLD)
