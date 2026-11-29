@@ -176,6 +176,62 @@ reason. `reachable` and this tuple are what keep the two apart.
 """
 
 
+def not_lane_reason(url):
+    """The owner's reason this host is NOT an opportunistic lane, or None.
+
+    READ FROM `shape.SHAPE_NOT_LANES`, NEVER COPIED. The routing stack already
+    records two hosts as out of scope for automatic dispatch, with the owner's own
+    words attached: the 5090's stopped ollama, and 203.0.113.10:8081 -- which is
+    now the production 40B vLLM. A second copy of that table here would drift,
+    and the two surfaces would then disagree about which hosts a router may
+    dispatch onto, which is the one question both exist to answer.
+
+    MEASURED 2026-12-08 against the live fleet, and this is the defect it fixes.
+    `fleet_probe` declared that host as `("q38", "http://203.0.113.10:8081",
+    "llamacpp")` and learned nothing from 4031532:
+
+        server header     : server: uvicorn          (vLLM, not llama.cpp)
+        /slots            : HTTP 404                 (BECAUSE it is not llama.cpp)
+        /metrics          : HTTP 200
+        /v1/models        : HTTP 401 -> {"error":"Unauthorized"}
+
+    and rendered
+
+        q38  UP  ? installed, serving 1, slots UNKNOWN
+        [2] ... busy count could not be read ... q38, 3090-inkling -- no API key
+            configured; set FLEET_LANE_API_KEY_Q38 (or one shared ...)
+
+    Two defects in one row. The lane was described by the wrong KIND, so the 404
+    read as an unreadable count instead of as "this port does not speak /slots at
+    all". And the hint sent an operator to set an API key for a lane whose real
+    state is "the owner requires coordination before any added load" -- an action
+    that cannot help, which is the same class as the auth-vs-404 conflation this
+    line already fixed once.
+
+    The guard is deliberately NOT a hardcoded skip: if the owner ever removes the
+    entry from SHAPE_NOT_LANES, this probe starts counting the lane again without
+    anyone editing two files.
+    """
+    key = (url or "").rstrip("/")
+    try:
+        # Imported lazily and by path for the reason shaper_capacity gives: a
+        # probe must not fail because a sibling module is mid-edit.
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import shape as _shape
+    except Exception:                                        # noqa: BLE001
+        # An unreadable exclusion table means the QUESTION was not answered. It
+        # is NOT "no exclusions" -- inventing that would start counting a
+        # production service as spare capacity, which is the expensive direction
+        # this probe exists to prevent. None keeps the lane in the report with
+        # its normal measurement.
+        return None
+    table = getattr(_shape, "SHAPE_NOT_LANES", None) or {}
+    for host, reason in table.items():
+        if host.rstrip("/") == key:
+            return str(reason)
+    return None
+
+
 def key_for(label):
     """(key, source_var) for a lane; (None, None) when nothing is configured.
 
@@ -794,6 +850,10 @@ def probe(label, base_url, kind, timeout=TIMEOUT, key=None):
             "key_source": key_src,
             "latency_ms": round((time.time() - started) * 1000),
             "error": None,
+            # The owner's reason this host is out of scope for dispatch, or None.
+            # Carried on the row so --json names it too: a router reading the
+            # machine surface must see the same exclusion the human line prints.
+            "not_lane": not_lane_reason(base_url),
         }
     except (urllib.error.URLError, urllib.error.HTTPError, OSError,
             ValueError, KeyError) as exc:
@@ -838,6 +898,9 @@ def probe(label, base_url, kind, timeout=TIMEOUT, key=None):
             "key_source": key_src,
             "latency_ms": round((time.time() - started) * 1000),
             "error": "%s: %s" % (type(exc).__name__, exc),
+            # Carried here too, so the row schema does not depend on whether the
+            # lane answered -- the same contract slot_cause and parked follow.
+            "not_lane": not_lane_reason(base_url),
         }
 
 
@@ -954,10 +1017,33 @@ def main(argv):
     # for a report whose job is to keep work off billed lanes.
     # Hosted portals are excluded by KIND rather than by the all-None shape,
     # because a down lane wears that same shape.
+    #
+    # LANES THE OWNER DECLARED OUT OF SCOPE ARE EXCLUDED FROM CAPACITY, and named
+    # rather than dropped. MEASURED 2026-12-08: 203.0.113.10:8081 is the
+    # production 40B vLLM (uvicorn; /slots 404, /metrics 200) and the owner
+    # requires coordination before any added load. Counting it in "local lanes
+    # SERVING" invites exactly the dispatch it forbids, and printing its 404 as
+    # "busy count could not be read" told an operator to set an API key for a
+    # production service -- an action that cannot help.
+    not_lanes = [r for r in rows if r.get("not_lane")]
     local = [r for r in rows
              if r.get("kind") not in HOSTED_KINDS
+             and not r.get("not_lane")
              and (r["resident"] is not None or r["resident_error"] is not None
-                  or not r["reachable"])]
+                  or not r["reachable"])] 
+    # A COMPUTED EXCLUSION THAT IS NEVER PRINTED IS THE DEFECT IT EXCLUDES. This
+    # list was first written and left unrendered -- the same class this lane
+    # convicted in another repo the same day (a field carrying a fact that no
+    # consumer reads). The lane is out of the CAPACITY count because including it
+    # invites the dispatch the owner forbids; it is out of the SILENCE too,
+    # because a fleet that simply omits a serving host reads as a smaller fleet.
+    # Named with the owner's own reason, taken from the table rather than retyped.
+    if not_lanes:
+        print("[%d] host(s) EXCLUDED from capacity by owner policy: %s"
+              % (len(not_lanes),
+                 "; ".join("%s [%s] -- %s"
+                           % (r["lane"], r.get("url"), r["not_lane"])
+                           for r in not_lanes)))
     idle = [r for r in local if r["resident"] is not None and not r["serving"]]
     unread = [r for r in local if r["resident"] is None]
     if local:
