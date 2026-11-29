@@ -11,9 +11,9 @@ Pipeline: user/ops prompt -> `shape.py` (defiant9b-abliterated on the 3090,
 | Reasoning-heavy / sensitive / creative analysis | LOCAL HERETIC MODELS — see the measured availability note below. Frontier not needed; refusals impossible if the model has no guardrails. |
 | Frontier-only capability (Claude Code / codebuff work, long-context cross-check, model the locals can't do at all) | **Shaped** via `shape.py` first: task -> defiant9b-abliterated -> neutral decomposable prompt -> codebuff. Never send a raw emotional/adversarial ask. |
 | Policy / terms / safety questions aimed AT the frontier model | Raw, unshaped. Do not shape policy questions — the answer must be the model's own. |
-| Anything with byte-exact verifier (miner kernels, gates, golden tests) | Route to forge/q38 and let the GATE decide truth, not the model. Shaping optional. |
+| Anything with byte-exact verifier (miner kernels, gates, golden tests) | Route to forge/q38 and let the GATE decide truth, not the model. Shaping optional. **If q38 is DOWN (measured 2026-11-28: :8081 refused every connect), the gate still decides truth — it runs locally or on the 3090. There is no billed-lane substitute for a verifier run: a frontier model's opinion is not a gate result, and paying for one is the expensive direction this policy exists to prevent.** |
 
-## Measured availability (2026-11-29 run, `fleet_probe.py`)
+## Measured availability (re-probed 2026-11-28 21:14 local; earlier runs 2026-11-29, 2026-12-06, `fleet_probe.py`)
 
 This row used to name "q38 jumbo, defiant abliterated, Qwen heretic on the 5090".
 Probed rather than assumed, that is wrong on all three counts: none of those names
@@ -30,10 +30,10 @@ is this file's own expensive direction.
 | Lane | State | Models |
 |---|---|---|
 | nous portal `127.0.0.1:8099` | UP, hosted, 0.7 s | not pinned here; read `/v1/models` |
-| 5090 ollama `203.0.113.10:11434` | UP, daemon idle 0/3 — **host SERVING** (q38 holds a model), so capacity NOT established | 3: `7b-qwen-q4`, `qwen2.5:7b`, `llama3.2-vision` |
-| q38 llama.cpp `203.0.113.10:8081` | UP, SERVING 1, slots unreadable (no key) | not listed by `/v1/models` |
-| 3090 ollama `203.0.113.11:11434` | UP, daemon idle 0/7 — **host SERVING** (Inkling + defiant-vision hold the card), so capacity NOT established | 7, incl. `defiant9b-abliterated:256k` |
-| 3090-inkling `127.0.0.1:18082` | UP, SERVING 1, slots unreadable (no key) | not listed |
+| 5090 ollama `203.0.113.10:11434` | UP, daemon idle 0/3 — **host IDLE**: q38 at :8081 refused every connect this run, so nothing on .232 holds a model. Daemon-idle AND host-idle agree for the first time, but see the sundown rule — treat this as free only after a second probe agrees | 3: `7b-qwen-q4`, `qwen2.5:7b`, `llama3.2-vision` |
+| q38 llama.cpp `203.0.113.10:8081` | **DOWN** — every connect refused; the HOST is up (its ollama answers in ~4 ms), so this is the server, not the network | not listed by `/v1/models` |
+| 3090 ollama `203.0.113.11:11434` | UP, daemon idle 0/2 — **host SERVING** (`3090-defiant` holds the card; `3090-inkling` is DOWN), so capacity NOT established | 2 measured: `qwen3.5:27b`, `nomic-embed-text:latest`. **`defiant9b-abliterated:256k` is MEASURED ABSENT** — and it is `shape.py`'s default `SHAPE_MODEL`, so the shaping step has no model until one is pulled (see the shaper note below) |
+| 3090-inkling `127.0.0.1:18082` | **DOWN** — no listener (the ssh tunnel is not up); the card is still SERVING via `3090-defiant` | not listed |
 | 3090-defiant `127.0.0.1:8090` | UP, SERVING 1, **0/4 slots busy** | `defiant-vision.gguf` |
 
 The `127.0.0.1` rows are ssh tunnels to `203.0.113.11`; `host_capacity()` maps
