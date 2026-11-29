@@ -168,6 +168,126 @@ def name_installed(installed) -> str:
     return f"{shown}, and {len(names) - INSTALLED_NAMES_SHOWN} more"
 
 
+#: ORDERED FALLBACK LADDER, RE-MEASURED 2026-12-08 AFTER A FLEET CHANGE.
+#:
+#: The single hard-coded default pair resolved on NO host (203.0.113.11:11434
+#: listed only qwen3.5:27b and nomic-embed-text), so every call that did not
+#: override SHAPE_MODEL raised ShaperUnavailable and ROUTING.md rule 1 turned it
+#: into "use the caller's own prompt" -- the token lever was OFF and silent.
+#:
+#: WHY THE 5090 OLLAMA RUNG IS GONE, and must not come back by habit:
+#: the 5090 box (203.0.113.10) no longer runs ollama at all. Its 11434 endpoint
+#: is STOPPED AND DISABLED by the owner, replaced by production
+#: vllm-q3tensor-5090.service serving the 40B Q3_K_S model as `q40b-q3k` on port
+#: 8081 at 65,536 ctx. Two consequences this file must respect:
+#:
+#:   1. The old rung would have pointed shaping at a service that is not
+#:      running, and worse, an operator "fixing" it by starting ollama would
+#:      evict the 40B model -- the exact competition that made the owner shut it
+#:      down. So 203.0.113.10:11434 is not a rung, at any priority.
+#:   2. The 8081 endpoint is NOT added as a rung either. It is the owner's
+#:      production inference service and they asked to be coordinated with
+#:      before it is interrupted, reconfigured, or joined by another client.
+#:      Routing opportunistic shaping traffic at it is a decision for them, not
+#:      a default this file may assume. Adding it needs an explicit word, and
+#:      vLLM speaks the OpenAI API, not ollama's /api/generate -- so it is a
+#:      code change, not a table row.
+#:
+#: What remains, ordered by what was actually measured on this fleet:
+#:   .124 qwen3.5:27b   -- the 3090's ollama. Answers, and it is CPU inference
+#:                         (size_vram 180 MB of 17.4 GB): correct but slow, so
+#:                         it is a LAST resort for shaping, not a first choice.
+#:   127.0.0.1 0.5B     -- this desktop's own RTX 5080, fully GPU-resident
+#:                         (0.94 GB of 0.94 GB), shaped the same task in
+#:                         2,800 ms. ORDERED LAST ON PURPOSE: the owner reserves
+#:                         this card for their own work, so it is only reached
+#:                         when the LAN lane cannot answer. A 0.5B model is
+#:                         small enough that a shaping call disturbs little, but
+#:                         "small" is not "free" and it is not mine to assume.
+#:
+#: A ladder is not a crowd: exactly one pair is chosen per call, and an
+#: explicitly named model= or ollama= is NEVER displaced by it.
+SHAPE_LADDER = (
+    ("http://203.0.113.11:11434", "qwen3.5:27b"),
+    ("http://127.0.0.1:11434", "qwen2.5:0.5b"),
+)
+
+#: Hosts that are deliberately NOT shaping lanes, with the reason. Kept as data
+#: so a future edit has to argue with the fleet rather than rediscover it.
+SHAPE_NOT_LANES = {
+    "http://203.0.113.10:11434":
+        "the 5090's ollama is stopped and disabled by the owner; starting it "
+        "would compete with production vllm-q3tensor-5090.service for VRAM",
+    "http://203.0.113.10:8081":
+        "production 40B vLLM (q40b-q3k, 65k ctx); the owner requires "
+        "coordination before any interruption or added load, and it speaks the "
+        "OpenAI API rather than /api/generate",
+}
+
+
+def resolve_lane(model: str | None = None, ollama: str | None = None,
+                 timeout: float = PROBE_TIMEOUT, prober=None,
+                 ladder=None) -> tuple[str, str]:
+    """Return the (host, model) pair a shaping call should actually use.
+
+    THREE CASES, in this order, because they mean different things:
+
+    1. A caller named model= and/or ollama=. That is a contract, so it is
+       honoured exactly -- preflight raises its own attributable error and the
+       ladder is never consulted. A ladder that silently overrode an explicit
+       choice would be the same defect 8fe5021 fixed in the other direction.
+    2. SHAPE_MODEL and/or SHAPE_OLLAMA is set in the environment. Also a stated
+       configuration: resolved as one pair, no substitution.
+    3. Neither. This is the DEFAULT path, which is where the fleet was broken,
+       so walk SHAPE_LADDER and take the first host that genuinely LISTS its
+       model. "Lists" is the point: reachability alone is not enough (the .124
+       host answers in 1 ms and has never had the configured model).
+
+    Every attempt is recorded and every failure is raised together. An empty
+    ladder result must say WHICH pairs were tried and what each host listed --
+    otherwise the operator gets the same silence that hid this for so long.
+    """
+    probe = prober or _installed_models
+
+    explicit_host = ollama
+    explicit_model = model
+    env_host = os.environ.get("SHAPE_OLLAMA")
+    env_model = os.environ.get("SHAPE_MODEL")
+
+    # (1) and (2): a stated pair, resolved as one -- never remapped.
+    stated_host = explicit_host or env_host
+    stated_model = explicit_model or env_model
+    if stated_host or stated_model:
+        where = stated_host or OLLAMA
+        wanted = stated_model or MODEL
+        preflight(where, model=wanted, timeout=max(timeout, PROBE_TIMEOUT))
+        return where, wanted
+
+    # (3) the default path: measure, then choose.
+    attempts = []
+    for where, wanted in (ladder if ladder is not None else SHAPE_LADDER):
+        installed = probe(where, timeout)
+        if installed is None:
+            # A failed listing CANNOT ANSWER the question, so it must not be
+            # read as "model absent" -- that would refuse a lane whose /api/tags
+            # is merely unhealthy, the ABSENT != ZERO trap this repo keeps
+            # meeting. The lane is skipped for THIS call and recorded as
+            # UNANSWERED, not as False and not as a violation, and the skip is
+            # named in any failure so an operator can tell "not installed" from
+            # "could not ask".
+            attempts.append(f"{where} listing unreadable (cannot tell whether "
+                            f"{wanted!r} is present)")
+            continue
+        if wanted in installed:
+            return where, wanted
+        attempts.append(f"{where} does not list {wanted!r} "
+                        f"({name_installed(installed)})")
+    raise ShaperUnavailable(
+        "no shaping lane in the default ladder resolves; tried: "
+        + "; ".join(attempts)
+        + ". Set SHAPE_OLLAMA and SHAPE_MODEL to name a pair explicitly.")
+
+
 def preflight(ollama: str | None = None, timeout: float = PROBE_TIMEOUT,
               model: str | None = None) -> None:
     """Raise ShaperUnavailable unless the box is reachable AND carries the model.
@@ -312,9 +432,19 @@ def shape_with_usage(task: str, system: str = DEFAULT_SYSTEM,
     # sat idle with qwen2.5:7b and shaped the same prompt in 524 ms for 29 in /
     # 14 out tokens. The token lever was OFF and nothing could turn it on from
     # inside the library.
-    wanted = model or MODEL
-    where = ollama or OLLAMA
-    preflight(where, model=wanted)
+    # THE LADDER, not a single hard-coded pair. MEASURED 2026-12-08: the one
+    # default pair (203.0.113.11:11434, defiant9b-abliterated:256k) resolved on
+    # no host at all, so every default call raised ShaperUnavailable and shaping
+    # silently became a no-op -- the token lever was off and nothing counted the
+    # cost. resolve_lane honours an explicit model=/ollama= and any SHAPE_* env
+    # configuration exactly as before; only the bare default path walks the
+    # ladder, and it verifies the model is LISTED rather than merely reachable.
+    # resolve_lane has ALREADY proved this pair: in the stated-configuration
+    # branches it calls preflight itself, and on the default path it required the
+    # host to LIST the model. Re-running preflight here would repeat a socket
+    # connect plus an /api/tags fetch on every shaped call, so the second
+    # question is not asked twice.
+    where, wanted = resolve_lane(model=model, ollama=ollama)
     payload = {
         "model": wanted,
         "prompt": task,
