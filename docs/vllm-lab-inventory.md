@@ -18,7 +18,7 @@ HTTP calls to a serving lane were two `/v1/models` auth probes on the 5090 (401 
 | Host | GPU / VRAM | Driver | Runtime + version | Port | Auth (as established) | Status |
 |---|---|---|---|---|---|---|
 | **5090** `203.0.113.10` (ssh `5090`) | RTX 5090 / 32607 MiB | 615.71.10 | vLLM 0.34.0; `llama-server` 0.7.0-dev self-reported (fallback) | 8081 | Bearer API key — `VLLM_API_KEY`; 401 without, 200 with | DEPLOYED |
-| **3090** `203.0.113.11` (ssh `3090`) | RTX 3090 / 24576 MiB | 615.71.09 | vLLM 0.34.0 (qwen38 lane); ollama 0.40.19 | 8082 (vLLM), 11434 (ollama), 8090 (ollama runner) | vLLM: `LoadCredential` api_key + `qwen_auth_guard.RequireAuth` (from unit, not exercised); ollama: none, listener on all interfaces | DEPLOYED |
+| **3090** `203.0.113.11` (ssh `3090`) | RTX 3090 / 24576 MiB | 615.71.09 | vLLM 0.34.0 (`vllm-qwen38-graph.service`); ollama 0.40.19 | 8082 (`vllm-qwen38-graph.service`), 11434 (ollama), 8090 (hand-started `llama-server`) | vLLM: `LoadCredential` api_key + `qwen_auth_guard.RequireAuth` (from unit, not exercised); ollama: none, listener on all interfaces | DEPLOYED |
 | **5080** `DESKTOP-V52NF2O` (local) | RTX 5080 / 16303 MiB | 617.14 | ollama 0.40.19 | 11434 (loopback only) | None — listener bound to `127.0.0.1` only | DEPLOYED (owner's gaming card) |
 | **4060** | — | — | — | — | — | **NOT ESTABLISHED** — no host; see Unreachable |
 
@@ -88,8 +88,9 @@ systemctl restart vllm-q3tensor-5090.service   # returns to the owner's original
 
 ## 3090 — `203.0.113.11`
 
-The card is held by a **user-level** vLLM unit. It does not appear in a system-level
-`systemctl list-units --type=service`; it lives in the user manager for uid 1000.
+The card is held by the **user-level** unit `vllm-qwen38-graph.service`. It does not appear
+in a system-level `systemctl list-units --type=service`; it lives in the user manager for
+uid 1000.
 
 - **GPU / VRAM** — `ssh 3090 'nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader'`
   → `NVIDIA GeForce RTX 3090, 24576 MiB, 615.71.09`
@@ -103,7 +104,8 @@ The card is held by a **user-level** vLLM unit. It does not appear in a system-l
 - **Ports** — `ss -tlnp`:
   `0.0.0.0:8082` python pid 3561733 (qwen38 vLLM API),
   `0.0.0.0:11434` ollama pid 3338650,
-  `0.0.0.0:8090` `llama-server` pid 1239907 (ollama's runner),
+  `0.0.0.0:8090` `llama-server` pid 1239907 — a vision server (`defiant-vision.gguf`, 6.8 GB)
+  started outside systemd from a login session, **not** a child of `ollama.service`,
   `0.0.0.0:8091` python pid 1322673, `0.0.0.0:8766` python pid 1723 (decider),
   `*:8000` `pasta.avx2` pid 491462.
 - **Auth on 8082 — read from unit and script, not exercised** — the unit declares
@@ -143,7 +145,7 @@ The card is held by a **user-level** vLLM unit. It does not appear in a system-l
 ### Known condition, stated plainly
 
 **The 3090's ollama is CPU-bound: a 17.4 GB model reports `size_vram` of roughly 180 MB,
-because the qwen lane holds the card.** That is the owner-reported baseline and it is the
+because `vllm-qwen38-graph.service` holds the card.** That is the owner-reported baseline and it is the
 reason ollama on this host must not be treated as a GPU lane.
 
 What this pass could and could not confirm:
@@ -154,10 +156,13 @@ What this pass could and could not confirm:
 - Not re-observed: the 180 MB figure. `ollama ps` returned **only a header** — no model was
   resident at probe time, so there was nothing reporting `size_vram`. Reproducing it
   requires loading a model, which is load, so it was not done.
-- Naming note, not a correction: the observed card holder is the **vLLM** qwen38 lane, and
-  the `llama-server` on :8090 does not appear in `nvidia-smi` compute apps at all. If
-  "the qwen3090 llama.cpp lane" is meant to refer to the 27B vLLM lane, the statement holds;
-  if it means the :8090 runner, the observed holder is vLLM.
+- **Naming resolved: "the qwen3090 llama.cpp lane" is `vllm-qwen38-graph.service` on :8082,
+  not the `:8090` `llama-server`.** Three probes settle it. That unit is what holds the card
+  (`VLLM::EngineCore`, 21,110 MiB). The `:8090` server serves `defiant-vision.gguf` and holds
+  0 MiB in `nvidia-smi --query-compute-apps`. Its cgroup is
+  `user-1000.slice/session-130.scope` with ppid 1, so it is a hand-started process, neither an
+  `ollama.service` child nor a lane that could starve ollama. The "llama.cpp" in the lane name
+  is stale wording: the lane is vLLM.
 
 **Rollback (user manager; stop the timer first, or it restarts):**
 
@@ -222,9 +227,7 @@ exists and is down.
 
 - No change is proposed. No service was modified in this pass, so no run receipt exists and
   nothing is promoted to DEPLOYED.
-- Open, and deliberately not acted on here: settling whether "the qwen3090 llama.cpp lane"
-  means the 27B vLLM unit on :8082 or the :8090 `llama-server` (see the 3090 naming note), and
-  locating an actual 4060 host if one exists.
+- Open, and deliberately not acted on here: locating an actual 4060 host, if one exists.
 
 ## Method
 
