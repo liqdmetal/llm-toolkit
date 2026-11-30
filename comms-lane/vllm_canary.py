@@ -369,13 +369,33 @@ def main(argv: list[str] | None = None) -> int:
     if result["tag_counts"]:
         for name, count in result["tag_counts"].items():
             print("    %-24s %d" % (name, count))
-    if drift:
-        print("  GREEDY DRIFT: %s" % drift)
+    # DRIFT MEANS OPPOSITE THINGS AT DIFFERENT CONCURRENCY. MEASURED 2026-11-29
+    # (vllm_batch_invariance, fa6f433): greedy decode is batch-INVARIANT at
+    # concurrency 1 and DIVERGENT at 2, 4, 8 and 16 -- 2 distinct outputs of 8 in
+    # three independent trials. So at concurrency > 1 drift is the EXPECTED result
+    # and finding it proves nothing; at concurrency 1 it would mean serving changed
+    # under a fixed input, the strongest signal this tool can produce.
+    #
+    # A c=8 run printing "GREEDY DRIFT: {'long_english': 5}" was therefore
+    # reporting the endpoint's documented behaviour as an anomaly -- the same
+    # one-verdict-two-causes defect this lane exists to remove.
+    drift_expected = args.concurrency > 1
+    result["drift_expected_at_this_concurrency"] = drift_expected
+    if drift and drift_expected:
+        print("  greedy drift: %s -- EXPECTED at concurrency %d (batch numerics, "
+              "not a fault)" % (drift, args.concurrency))
+    elif drift:
+        print("  GREEDY DRIFT AT CONCURRENCY 1: %s -- serving changed under a "
+              "fixed input; this is a real finding" % drift)
     else:
         print("  greedy drift: none (temperature 0 was byte-identical)")
 
     if args.jsonl:
-        with open(args.jsonl, "w", encoding="utf-8") as handle:
+        # APPEND, NOT TRUNCATE. A canary's purpose is to compare this run against
+        # previous ones; a file opened "w" leaves exactly one run in it, so drift
+        # becomes undetectable by construction. Every earlier run of this tool
+        # overwrote the last -- the same class as reading a cumulative counter once.
+        with open(args.jsonl, "a", encoding="utf-8") as handle:
             for record in records:
                 handle.write(json.dumps(record, ensure_ascii=False) + "\n")
             handle.write(json.dumps({"summary": result}, ensure_ascii=False) + "\n")
