@@ -170,6 +170,90 @@ def summarize(records: list[dict]) -> dict:
     }
 
 
+#: A sampler is DEAD long before a reader notices, because a dead sampler and a
+#: quiet endpoint write the same thing: nothing new. Measured 2026-12-08: the
+#: overnight recorder stopped at sample 181 and the file sat untouched for 102
+#: minutes while `summarize()` still returned counter_resets=0, preemptions=0 --
+#: a clean-looking report of a window that had ENDED. Two intervals of silence is
+#: already a missed sample by this tool's own rule; this threshold is generous so
+#: an ordinary scheduling hiccup does not cry wolf.
+STALE_AFTER_INTERVALS = 3
+
+
+def load_history(path: str) -> tuple[list[dict], list[str]]:
+    """Read a jsonl history back, keeping only sample records.
+
+    Returns (records, problems). A malformed line is REPORTED, never skipped in
+    silence: a file whose tail is half-written would otherwise summarise as a
+    shorter clean history, which is the absent-vs-zero defect on the reader side.
+
+    Summary lines written by main() carry a "summary" key and no "t"; they are
+    excluded from the timeline but counted, so a reader knows they were there.
+    """
+    records: list[dict] = []
+    problems: list[str] = []
+    try:
+        with open(path, encoding="utf-8") as handle:
+            for number, line in enumerate(handle, 1):
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    record = json.loads(line)
+                except json.JSONDecodeError as error:
+                    problems.append("line %d is not JSON (%s)" % (number, error.msg))
+                    continue
+                if not isinstance(record, dict):
+                    problems.append("line %d is not an object" % number)
+                    continue
+                if "summary" in record:
+                    continue  # a summary line, not a sample
+                if "t" not in record:
+                    problems.append("line %d has no timestamp" % number)
+                    continue
+                records.append(record)
+    except FileNotFoundError:
+        problems.append("no such history file: %s" % path)
+    return records, problems
+
+
+def staleness(records: list[dict], now: float | None = None,
+              interval: float = DEFAULT_INTERVAL) -> dict:
+    """How long since the last sample, and whether that silence is a dead recorder.
+
+    A high `unreachable` count is a MEASURED outage and speaks for itself. A stale
+    file is the other thing: nothing was written at all, so no sample says the
+    endpoint is fine and no sample says it is down. Reporting only the counters in
+    that case describes a window that has already ended.
+    """
+    if not records:
+        return {"last_sample_age_s": None, "stale": True,
+                "stale_reason": "history holds no samples at all"}
+    now = time.time() if now is None else now
+    age = now - records[-1]["t"]
+    limit = interval * STALE_AFTER_INTERVALS
+    return {
+        "last_sample_age_s": round(age, 1),
+        "stale": age > limit,
+        "stale_reason": (None if age <= limit else
+                         "no sample for %.0fs (limit %.0fs at a %.0fs interval): "
+                         "the SAMPLER stopped, so the counters below describe a "
+                         "window that ended and say nothing about the endpoint "
+                         "now" % (age, limit, interval)),
+    }
+
+
+def report_history(path: str, now: float | None = None,
+                   interval: float = DEFAULT_INTERVAL) -> dict:
+    """Everything a reader needs from a finished history, including its freshness."""
+    records, problems = load_history(path)
+    result = summarize(records)
+    result.update(staleness(records, now=now, interval=interval))
+    result["problems"] = problems
+    result["path"] = path
+    return result
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Sample vLLM metrics into history.")
     parser.add_argument("--metrics-url", default="http://127.0.0.1:8000/metrics")
@@ -178,7 +262,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--samples", type=int, default=0,
                         help="stop after N samples (0 = run until interrupted)")
     parser.add_argument("--timeout", type=float, default=8.0)
+    parser.add_argument("--read", metavar="PATH", default=None,
+                        help="summarise an existing history file instead of "
+                             "sampling; reports staleness and malformed lines")
     args = parser.parse_args(argv)
+
+    if args.read is not None:
+        result = report_history(args.read, interval=args.interval)
+        print("  history: " + str(result["path"]))
+        print("  samples %d, sampled %d, unreachable %d, counter_resets %d over %.0fs"
+              % (result["samples"], result["sampled"], result["unreachable"],
+                 result["counter_resets"], result["window_seconds"]))
+        print("  preemptions %g, requests %g, per-request %s"
+              % (result["preemptions_in_window"], result["requests_in_window"],
+                 result["preemptions_per_request"]))
+        for problem in result["problems"]:
+            print("  PROBLEM " + problem)
+        if result["stale"]:
+            print("  STALE: " + str(result["stale_reason"]))
+            return 1
+        print("  fresh: last sample %.0fs ago" % result["last_sample_age_s"])
+        return 0
 
     previous = None
     records: list[dict] = []
