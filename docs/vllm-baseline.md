@@ -20,12 +20,18 @@ endpoint must be a numeric IP, and the SSH host or alias must resolve to that
 IP in SSH configuration. The remote host needs `ip` from iproute2, and the
 endpoint IP must actually be assigned there. An endpoint listener must have one unambiguous
 ownership chain to the selected GPU's compute process. The process-memory
-reading includes its weights, KV cache, and workspace; it is not a weight-only
-measurement. It does not identify other model processes on the device.
+reading includes GPU allocations such as weights, KV cache, and workspace;
+it is not a weight-only measurement and does not prove the model weights are
+entirely on the GPU. The model alias is established by the server's response,
+while the allocation is associated with the listener's GPU process. The
+receipt states both facts in `residency.model_evidence`. It does not identify
+other model processes on the device.
 
 For Ollama, the model's `/api/ps` `size_vram` is the residency measurement.
 Because that number can aggregate devices, the harness requires exactly one
-visible NVIDIA GPU for that engine. `nvidia-smi` cannot exclude accelerators
+visible NVIDIA GPU for either engine. Multi-GPU vLLM is unsupported because a
+single selected device cannot establish all tensor-parallel residency;
+unknown or changing device counts fail closed. `nvidia-smi` cannot exclude accelerators
 from other vendors; attribution to the selected GPU also assumes none are used
 by Ollama. A measured zero is different from missing data.
 If model residency cannot be established during the workload, the program
@@ -35,12 +41,13 @@ The JSON receipt reports server-provided prompt and completion token counts,
 median time from dispatch to the first generated content/reasoning chunk,
 and aggregate output tokens divided by batch wall time. It verifies that the
 declared concurrency was reached by overlapping client request intervals and
-reports the peak number in flight. It also reports the seconds and fraction
-of batch wall time spent at declared concurrency: startup, ramp-up, and a tail
+reports `peak_client_inflight_requests`. It also reports
+`seconds_at_declared_client_inflight` and
+`fraction_of_batch_at_declared_client_inflight`: startup, ramp-up, and a tail
 when requests finish can reduce that fraction. It refuses to emit throughput
 unless the declared concurrency is maintained for at least 90% of batch wall
 time; the accepted throughput still includes any remaining startup and tail.
-Client request overlap is not proof of simultaneous GPU execution. The approximate
+Client request overlap is not proof of simultaneous server scheduling or GPU execution. The approximate
 decode rate uses `(completion tokens - 1) / (last generated chunk time - first
 generated chunk time)` per request, then takes the median. A stream chunk can
 contain multiple tokens and network buffering shifts these timestamps, so
@@ -53,7 +60,9 @@ batch, not continuous peaks; brief spikes may be missed. Device VRAM includes
 other processes and is separate from the engine/model residency evidence.
 If the GPU reports a telemetry field as unavailable, its value is `null`,
 meaning unmeasured rather than zero.
-Every request must contain a complete residency sample. The sample interval
+Every request must contain a complete residency sample. Very short requests
+may finish before a complete SSH telemetry probe and are refused even if the
+model was actually resident. The sample interval
 and cold or warm state should accompany comparisons. The
 default prompt and temperature are deterministic settings, not a guarantee of
 identical tokens across engines. Partial streams, changing response IDs,

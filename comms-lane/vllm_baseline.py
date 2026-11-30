@@ -298,6 +298,8 @@ def read_stream(base_url, model, prompt, max_tokens, api_key, timeout):
     p, o = usage.get("prompt_tokens"), usage.get("completion_tokens")
     if any(isinstance(x, bool) or not isinstance(x, int) or x < 0 for x in (p, o)):
         raise BenchmarkError("stream omitted valid prompt or completion token counts")
+    if o == 0 or o > max_tokens:
+        raise BenchmarkError("completion token count contradicts the output or token limit")
     return {"ttft_seconds": first-start, "prompt_tokens": p, "output_tokens": o, "decode_seconds": last-first, "request_seconds": end-start, "finish_reason": finish_reason, "response_model_verified": seen_model, "_started": start, "_ended": end}
 
 
@@ -359,8 +361,8 @@ def run_benchmark(args):
         preflight = gpu_probe(url, args.gpu_host, args.gpu_index, args.timeout)
         if not preflight or not preflight.get("gpu_uuid"):
             raise ResidencyUnmeasured("GPU identity unavailable")
-        if args.engine == "ollama" and preflight.get("device_count") != 1:
-            raise ResidencyUnmeasured("Ollama aggregate residency cannot be attributed on a multi-GPU host")
+        if type(preflight.get("device_count")) is not int or preflight["device_count"] != 1:
+            raise ResidencyUnmeasured("residency cannot be attributed on an unknown or multi-GPU host")
         if args.engine == "vllm":
             validate_residency((preflight or {}).get("residency"))
     except Exception as exc:
@@ -439,11 +441,17 @@ def run_benchmark(args):
                 raise ResidencyUnmeasured("vLLM GPU or process identity changed during the benchmark")
     residency = dict(measured[-1])
     residency["model"] = args.model
+    residency["model_evidence"] = (
+        "server-reported model alias matches request; GPU process allocation is "
+        "listener-associated, not verified model-weight bytes"
+        if args.engine == "vllm" else
+        "Ollama /api/ps uniquely matched model and reported aggregate size_vram"
+    )
     residency["sample_count"] = len(measured)
     residency["sampled_peak_vram_bytes"] = max(row["vram_bytes"] for row in measured)
     residency["failed_sample_count"] = len(failures)
     gpus = [entry[2] for entry in sampled if entry[2] is not None]
-    if not gpus or any(g.get("gpu_uuid") != preflight.get("gpu_uuid") or (args.engine == "ollama" and g.get("device_count") != 1) for g in gpus):
+    if not gpus or any(g.get("gpu_uuid") != preflight.get("gpu_uuid") or type(g.get("device_count")) is not int or g["device_count"] != 1 for g in gpus):
         raise ResidencyUnmeasured("GPU identity unavailable or changed during benchmark")
     gpu = None
     if gpus:
@@ -461,9 +469,9 @@ def run_benchmark(args):
         del result["_started"], result["_ended"]
     result = summarize(results, {"residency": residency, "gpu": gpu}, args.concurrency, end-start, args.engine, args.model)
     result["peak_scheduled_client_workers"] = peak_active
-    result["peak_inflight_requests"] = peak_inflight
-    result["seconds_at_declared_concurrency"] = full_time
-    result["fraction_of_batch_at_declared_concurrency"] = coverage
+    result["peak_client_inflight_requests"] = peak_inflight
+    result["seconds_at_declared_client_inflight"] = full_time
+    result["fraction_of_batch_at_declared_client_inflight"] = coverage
     result["endpoint"] = args.base_url
     result["recorded_at_utc"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
     result["requested_requests"] = args.requests

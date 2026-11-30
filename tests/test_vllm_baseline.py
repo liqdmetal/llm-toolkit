@@ -30,6 +30,7 @@ class FakeInference:
         self.lock = threading.Lock()
         self.active = self.max_active = self.requests = 0
         self.release = threading.Event()
+        self.finish = threading.Barrier(target_concurrency) if target_concurrency > 1 else None
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -67,7 +68,13 @@ class FakeInference:
                     for chunk in chunks:
                         self.wfile.write(('data: ' + json.dumps(chunk) + '\n\n').encode())
                         self.wfile.flush()
-                        time.sleep(0.01)
+                        # Keep both requests in flight long enough that Windows
+                        # thread startup is a small part of the measured batch.
+                        time.sleep(0.10 if owner.finish is not None else 0.05)
+                    if owner.finish is not None:
+                        # Finish the concurrent responses together, avoiding an
+                        # artificial serialized tail from fixture scheduling.
+                        owner.finish.wait(timeout=5)
                     if not owner.omit_done:
                         self.wfile.write(b'data: [DONE]\n\n')
                 finally:
@@ -331,10 +338,12 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual(server.requests, 2)
         self.assertEqual(server.max_active, 2)
         self.assertEqual(result['declared_concurrency'], 2)
-        self.assertEqual(result['peak_inflight_requests'], 2)
-        self.assertGreater(result['seconds_at_declared_concurrency'], 0)
-        self.assertGreater(result['fraction_of_batch_at_declared_concurrency'], 0)
-        self.assertLessEqual(result['fraction_of_batch_at_declared_concurrency'], 1)
+        self.assertEqual(result['peak_client_inflight_requests'], 2)
+        self.assertGreater(result['seconds_at_declared_client_inflight'], 0)
+        self.assertGreater(result['fraction_of_batch_at_declared_client_inflight'], 0)
+        self.assertLessEqual(result['fraction_of_batch_at_declared_client_inflight'], 1)
+        self.assertIn('server-reported model alias', result['residency']['model_evidence'])
+        self.assertIn('not verified model-weight bytes', result['residency']['model_evidence'])
         self.assertEqual(result['completed_requests'], 2)
         self.assertEqual(result['prompt_tokens'], 14)
         self.assertEqual(result['output_tokens'], 4)
