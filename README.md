@@ -19,7 +19,12 @@ opts into remote.
   (CLI, TUI, desktop, web, proxy) are configured.
 - `reference/` — curated notes: auth-wiring pattern, the free-portal routing
   design, and the uncorked gateway smoke-test that proved the fallback end-to-end.
+- `comms-lane/` — vLLM serving probes that measure rather than assume:
+  baselines, batch invariance, a garble canary, prefix-cache placement, dtype
+  preflight, and `vllm_kv_probe.py` (usable context window + KV-dtype A/B).
 - `docs/` — supporting docs (auth wiring, design notes). No live secrets here.
+  `docs/vllm-kv-sizing.md` records the measured `--max-model-len` ceilings per KV
+  dtype and how to read them off a server's own refusal.
 
 ## Quickstart
 
