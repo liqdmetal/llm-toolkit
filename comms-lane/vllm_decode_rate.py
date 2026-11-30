@@ -1,0 +1,152 @@
+"""A decode rate measured over the whole request is not a decode rate.
+
+THE DISCREPANCY THIS SETTLES
+----------------------------
+Two figures for "single-stream speed" on the same endpoint disagreed by 40%:
+
+    476.3 tok/s   recorded after the served-dtype fix (bf16)
+    285.7 tok/s   measured again later, same model, same card, temperature 0
+
+Both were quoted as the endpoint's speed. Both were wrong in the same way: each
+divided TOTAL completion tokens by TOTAL wall time, so each included the time
+before the first token existed.
+
+MEASURED 2026-11-29 (Qwen2.5-0.5B-Instruct bf16, vLLM 0.34.0, turbo):
+
+    max_tokens   wall      tokens   tokens/wall
+    32           0.086 s   32       372.1
+    256          0.484 s   256      528.4
+    --------------------------------------------------------
+    delta        0.398 s   224      562.1  <- DECODE, TTFT cancelled
+    TTFT intercept                    0.029 s
+
+The naive ratios move with the run length (372 at 32 tokens, 528 at 256) because
+a FIXED setup cost is spread over a varying denominator. The delta between two
+lengths cancels that fixed cost exactly, which is the only way to get a decode
+rate from wall-clock timings without a streaming client.
+
+WHY BOTH OLD FIGURES LOOKED PLAUSIBLE
+-------------------------------------
+A short run understates decode badly (32 tokens: 372 vs a true 562, a 34% error)
+because TTFT is a larger fraction of a smaller total. A long run approaches the
+true rate from below but never reaches it. So two honest people measuring
+different lengths on the same endpoint will disagree, and neither number is
+wrong in its own terms -- which is exactly how a 40% gap survives in a record.
+
+THE RULE THIS FILE ENFORCES
+---------------------------
+A single-stream speed claim must name WHICH quantity it is:
+  * `decode_tok_s`     -- the delta method above, TTFT excluded;
+  * `tokens_per_wall`  -- the whole request, TTFT included, and then it must
+                          state the max_tokens it was measured at, because the
+                          number is meaningless without it.
+Conflating them is how this lab quoted 285 and 476 for one machine.
+"""
+
+from __future__ import annotations
+
+import json
+import statistics
+import sys
+import time
+import urllib.request
+
+
+def measure(base_url: str, model: str, prompt: str, max_tokens: int,
+            runs: int, timeout: float) -> tuple[float, int]:
+    """Median (wall seconds, completion tokens) over `runs` identical requests."""
+    walls: list[float] = []
+    tokens = 0
+    for _ in range(runs):
+        payload = {"model": model, "prompt": prompt, "max_tokens": max_tokens,
+                   "temperature": 0.0}
+        request = urllib.request.Request(
+            base_url.rstrip("/") + "/v1/completions",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"})
+        started = time.monotonic()
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            body = json.loads(response.read().decode("utf-8"))
+        walls.append(time.monotonic() - started)
+        tokens = (body.get("usage") or {}).get("completion_tokens") or tokens
+    return statistics.median(walls), tokens
+
+
+def decode_rate(short: tuple[float, int], long: tuple[float, int]) -> dict:
+    """Decode rate and TTFT from two run lengths.
+
+    `short` and `long` are (wall, tokens). The decode rate is the slope between
+    them; the intercept is the fixed cost, which is TTFT plus scheduling.
+
+    REFUSES to produce a number when the two runs produced the SAME token count:
+    a zero delta has no slope, and dividing by it would either crash or invent an
+    infinite rate. That is a misconfigured measurement, not a fast endpoint.
+    """
+    short_wall, short_tokens = short
+    long_wall, long_tokens = long
+    delta_tokens = long_tokens - short_tokens
+    delta_wall = long_wall - short_wall
+    if delta_tokens <= 0:
+        return {"decode_tok_s": None, "ttft_s": None,
+                "reason": "the two runs produced the same token count, so there "
+                          "is no slope to measure"}
+    if delta_wall <= 0:
+        return {"decode_tok_s": None, "ttft_s": None,
+                "reason": "the longer run was not slower, so the timing is "
+                          "unusable (clock or scheduling fault)"}
+    rate = delta_tokens / delta_wall
+    return {
+        "decode_tok_s": round(rate, 1),
+        # The intercept: how long the shorter run took beyond the decode it did.
+        "ttft_s": round(short_wall - short_tokens / rate, 3),
+        "delta_tokens": delta_tokens,
+        "delta_wall_s": round(delta_wall, 3),
+        "naive_short": round(short_tokens / short_wall, 1),
+        "naive_long": round(long_tokens / long_wall, 1),
+        "reason": None,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    parser = argparse.ArgumentParser(
+        description="Measure decode rate with TTFT cancelled by differencing.")
+    parser.add_argument("--base-url", default="http://127.0.0.1:8000")
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--prompt",
+                        default="Write six sentences about why authenticated "
+                                "envelopes matter, then stop.")
+    parser.add_argument("--short", type=int, default=32)
+    parser.add_argument("--long", type=int, default=256)
+    parser.add_argument("--runs", type=int, default=4)
+    parser.add_argument("--timeout", type=float, default=300.0)
+    args = parser.parse_args(argv)
+
+    short = measure(args.base_url, args.model, args.prompt, args.short,
+                    args.runs, args.timeout)
+    long = measure(args.base_url, args.model, args.prompt, args.long,
+                   args.runs, args.timeout)
+    result = decode_rate(short, long)
+
+    print("  max_tokens %-4d wall %.3fs tokens %d  naive %.1f tok/s"
+          % (args.short, short[0], short[1], result.get("naive_short") or 0))
+    print("  max_tokens %-4d wall %.3fs tokens %d  naive %.1f tok/s"
+          % (args.long, long[0], long[1], result.get("naive_long") or 0))
+    print()
+    if result["decode_tok_s"] is None:
+        print("  UNMEASURED: %s" % result["reason"])
+        return 1
+    print("  DECODE      %.1f tok/s  (TTFT cancelled; %d tokens in %.3fs)"
+          % (result["decode_tok_s"], result["delta_tokens"],
+             result["delta_wall_s"]))
+    print("  TTFT        ~%.3fs" % result["ttft_s"])
+    print()
+    print("  The two naive figures differ by %.0f%% and NEITHER is the decode"
+          % (abs(result["naive_long"] - result["naive_short"])
+             / result["decode_tok_s"] * 100))
+    print("  rate; quote one only with its max_tokens attached.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
