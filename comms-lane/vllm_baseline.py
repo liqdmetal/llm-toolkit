@@ -10,6 +10,7 @@ import ipaddress
 import json
 import math
 import os
+import re
 import shlex
 import statistics
 import subprocess
@@ -27,6 +28,10 @@ class ProductionLoadRefused(Exception):
 
 class ResidencyUnmeasured(Exception):
     """A speed cannot be reported without matched GPU residency evidence."""
+
+
+class MetricsUnmeasured(Exception):
+    """Server concurrency was requested but no sample can be matched to the batch."""
 
 
 class BenchmarkError(Exception):
@@ -87,6 +92,91 @@ def request(url, payload=None, api_key=None, timeout=300):
     if api_key:
         headers["Authorization"] = "Bearer " + api_key
     return OPENER.open(urllib.request.Request(url, data=data, headers=headers), timeout=timeout)
+
+
+PROMETHEUS_GAUGES = ("vllm:num_requests_running", "vllm:num_requests_waiting")
+
+
+def metrics_url_for(base_url, metrics_url):
+    """Metrics evidence must come from the origin that serves the endpoint."""
+    endpoint = urllib.parse.urlsplit(base_url)
+    metrics = urllib.parse.urlsplit(metrics_url)
+    if metrics.scheme not in ("http", "https") or not metrics.hostname or metrics.username or metrics.password or metrics.query or metrics.fragment:
+        raise BenchmarkError("metrics URL must be http(s), without credentials, query, or fragment")
+    def origin(url):
+        return (url.scheme, url.hostname.lower(), url.port or (443 if url.scheme == "https" else 80))
+    if origin(metrics) != origin(endpoint):
+        raise BenchmarkError("metrics URL must share the endpoint's scheme, host, and port")
+    if metrics.path in ("", "/"):
+        metrics = metrics._replace(path="/metrics")
+    return urllib.parse.urlunsplit(metrics)
+
+
+def parse_prometheus(text, names, model=None):
+    """Parse gauges without ever mixing label sets.
+
+    Per metric, either every series carries a model_name label (then only the
+    requested model is used) or none does (then exactly one series is allowed).
+    Labeled and unlabeled series for the same metric, or several unlabeled
+    ones, cannot be attributed and are refused instead of summed.
+    """
+    series = {name: [] for name in names}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.rsplit(None, 2)
+        if len(parts) < 2:
+            continue
+        name = parts[0].split("{", 1)[0]
+        if name not in series:
+            continue
+        try:
+            number = float(parts[1])
+        except ValueError:
+            continue
+        if not math.isfinite(number) or number < 0:
+            continue
+        label = re.search(r'model_name="([^"]*)"', parts[0])
+        series[name].append((label.group(1) if label else None, number))
+    values = {}
+    provenance = {}
+    for name, rows in series.items():
+        labeled = [row for row in rows if row[0] is not None]
+        unlabeled = [row for row in rows if row[0] is None]
+        if labeled and unlabeled:
+            raise MetricsUnmeasured(f"server metrics mix labeled and unlabeled {name} series")
+        if len(unlabeled) > 1:
+            raise MetricsUnmeasured(f"server metrics expose several unlabeled {name} series")
+        models = sorted({row[0] for row in labeled})
+        if labeled and model is None and len(models) > 1:
+            raise MetricsUnmeasured(f"server metrics name several models for {name}; a model is required")
+        matched = labeled if labeled else unlabeled
+        if model is not None and labeled:
+            if model not in models:
+                raise MetricsUnmeasured("server metrics do not name the requested model")
+            matched = [row for row in labeled if row[0] == model]
+        values[name] = sum(row[1] for row in matched) if matched else None
+        provenance[name] = {"series_used": len(matched), "model_name_labeled": bool(labeled),
+                            "models_seen": models if labeled else []}
+    return {"values": values, "provenance": provenance}
+
+
+def metrics_snapshot(metrics_url, model, api_key, timeout):
+    """One read-only GET for the server's own request gauges."""
+    with request(metrics_url, api_key=api_key, timeout=min(timeout, 10)) as response:
+        text = response.read().decode("utf-8", "replace")
+    parsed = parse_prometheus(text, PROMETHEUS_GAUGES, model)
+    values = parsed["values"]
+    if values["vllm:num_requests_running"] is None:
+        raise MetricsUnmeasured("server metrics omitted vllm:num_requests_running")
+    scopes = {name: parsed["provenance"][name]["model_name_labeled"]
+              for name in PROMETHEUS_GAUGES if values[name] is not None}
+    attribution = ("model-scoped" if all(scopes.values())
+                   else "process-wide" if not any(scopes.values()) else "mixed")
+    return {"running": values["vllm:num_requests_running"],
+            "waiting": values["vllm:num_requests_waiting"],
+            "provenance": parsed["provenance"], "attribution": attribution}
 
 
 def ollama_residency(base_url, model, timeout):
@@ -226,6 +316,7 @@ def read_stream(base_url, model, prompt, max_tokens, api_key, timeout):
     payload = {"model": model, "messages": [{"role": "user", "content": prompt}], "stream": True, "stream_options": {"include_usage": True}, "temperature": 0, "max_tokens": max_tokens}
     start = time.monotonic()
     first = last = None
+    content_chunks = 0
     usage = None
     finish_reason = None
     response_id = None
@@ -234,7 +325,7 @@ def read_stream(base_url, model, prompt, max_tokens, api_key, timeout):
     data = []
     with request(endpoint_url(base_url, "/v1/chat/completions"), payload, api_key, timeout) as response:
         def dispatch():
-            nonlocal first, last, usage, finish_reason, response_id, done, seen_model
+            nonlocal first, last, content_chunks, usage, finish_reason, response_id, done, seen_model
             if not data: return
             raw = "\n".join(data)
             data.clear()
@@ -277,6 +368,7 @@ def read_stream(base_url, model, prompt, max_tokens, api_key, timeout):
                     now = time.monotonic()
                     if first is None: first = now
                     last = now
+                    content_chunks += 1
                 if reason is not None:
                     if reason not in ("stop", "length"):
                         raise BenchmarkError("stream returned an unsupported finish reason")
@@ -291,6 +383,8 @@ def read_stream(base_url, model, prompt, max_tokens, api_key, timeout):
                 data.append(part[1:] if part.startswith(" ") else part)
         dispatch()
     end = time.monotonic()
+    if response_id is None:
+        raise BenchmarkError("stream omitted a response ID")
     if not done or finish_reason is None or first is None or last is None:
         raise BenchmarkError("stream did not produce a complete answer")
     if not isinstance(usage, dict):
@@ -300,7 +394,7 @@ def read_stream(base_url, model, prompt, max_tokens, api_key, timeout):
         raise BenchmarkError("stream omitted valid prompt or completion token counts")
     if o == 0 or o > max_tokens:
         raise BenchmarkError("completion token count contradicts the output or token limit")
-    return {"ttft_seconds": first-start, "prompt_tokens": p, "output_tokens": o, "decode_seconds": last-first, "request_seconds": end-start, "finish_reason": finish_reason, "response_model_verified": seen_model, "_started": start, "_ended": end}
+    return {"ttft_seconds": first-start, "prompt_tokens": p, "output_tokens": o, "decode_seconds": last-first, "request_seconds": end-start, "finish_reason": finish_reason, "content_chunks": content_chunks, "response_model_verified": seen_model, "_started": start, "_ended": end}
 
 
 def request_overlap(results, declared):
@@ -326,13 +420,18 @@ def request_overlap(results, declared):
     return peak, full_time
 
 
-def concurrency_coverage(full_time, wall_seconds):
-    """Require most of the full batch, including startup and tail, at load."""
-    if not math.isfinite(full_time) or not math.isfinite(wall_seconds) or full_time < 0 or wall_seconds <= 0:
+def coverage_fraction(full_time, window_seconds):
+    """Fraction of a named window spent at exactly the declared concurrency."""
+    if not math.isfinite(full_time) or not math.isfinite(window_seconds) or full_time < 0 or window_seconds <= 0:
         raise BenchmarkError("invalid concurrency coverage interval")
-    fraction = full_time / wall_seconds
+    return full_time / window_seconds
+
+
+def concurrency_coverage(full_time, window_seconds):
+    """Require most of the measured client window, including startup and tail, at load."""
+    fraction = coverage_fraction(full_time, window_seconds)
     if fraction < 0.90:
-        raise BenchmarkError("declared concurrency was sustained for less than 90% of batch wall time")
+        raise BenchmarkError("declared concurrency was sustained for less than 90% of the measured client window")
     return fraction
 
 
@@ -353,6 +452,7 @@ def summarize(results, telemetry, concurrency, wall_seconds, engine, model):
 
 def run_benchmark(args):
     url = guard_endpoint(args.base_url, args.allow_load)
+    metrics_url = metrics_url_for(args.base_url, args.metrics_url) if getattr(args, "metrics_url", None) else None
     if args.requests < args.concurrency or args.concurrency < 1 or args.max_tokens < 1 or not math.isfinite(args.interval) or args.interval <= 0 or not math.isfinite(args.timeout) or args.timeout <= 0:
         raise BenchmarkError("requests must be >= positive concurrency; max tokens and interval must be positive")
     if not args.gpu_host or args.gpu_index is None:
@@ -365,6 +465,8 @@ def run_benchmark(args):
             raise ResidencyUnmeasured("residency cannot be attributed on an unknown or multi-GPU host")
         if args.engine == "vllm":
             validate_residency((preflight or {}).get("residency"))
+    except ResidencyUnmeasured:
+        raise
     except Exception as exc:
         raise ResidencyUnmeasured("GPU telemetry or endpoint-associated vLLM process unavailable at preflight") from exc
     key = os.environ.get(args.api_key_env) if args.api_key_env else None
@@ -384,12 +486,26 @@ def run_benchmark(args):
                 sampled.append((probe_start, time.monotonic(), None, None, type(exc).__name__))
             stop.wait(args.interval)
     sampler = threading.Thread(target=probe, daemon=True)
+    metrics = []
+    def metrics_probe():
+        while not stop.is_set():
+            metrics_start = time.monotonic()
+            try:
+                sample = metrics_snapshot(metrics_url, args.model, key, args.timeout)
+                metrics.append((metrics_start, time.monotonic(), sample["running"], sample["waiting"], None,
+                                {"series": sample["provenance"], "attribution": sample["attribution"]}))
+            except Exception as exc:
+                metrics.append((metrics_start, time.monotonic(), None, None, type(exc).__name__, None))
+            stop.wait(args.interval)
+    metrics_sampler = threading.Thread(target=metrics_probe, daemon=True) if metrics_url else None
     barrier = threading.Barrier(args.concurrency)
     active = 0
     peak_active = 0
     lock = threading.Lock()
+    worker_spans = []
     def one(i):
         nonlocal active, peak_active
+        entered = time.monotonic()
         with lock:
             active += 1
             peak_active = max(peak_active, active)
@@ -400,7 +516,10 @@ def run_benchmark(args):
         finally:
             with lock:
                 active -= 1
+            worker_spans.append((entered, time.monotonic()))
     sampler.start()
+    if metrics_sampler is not None:
+        metrics_sampler.start()
     start = time.monotonic()
     try:
         with concurrent.futures.ThreadPoolExecutor(max_workers=args.concurrency) as pool:
@@ -409,8 +528,12 @@ def run_benchmark(args):
     finally:
         stop.set()
         sampler.join(timeout=min(args.timeout, 15) + 1)
+        if metrics_sampler is not None:
+            metrics_sampler.join(timeout=min(args.timeout, 15) + 1)
     if sampler.is_alive():
         raise ResidencyUnmeasured("telemetry collection did not complete")
+    if metrics_sampler is not None and metrics_sampler.is_alive():
+        raise MetricsUnmeasured("server metrics collection did not complete")
     # A full probe must occur during a request: pool startup and shutdown are
     # part of wall time but cannot establish that request's residency.
     sampled = [entry for entry in sampled if any(
@@ -431,14 +554,46 @@ def run_benchmark(args):
         if not any(entry[0] >= result["_started"] and entry[1] <= result["_ended"]
                    and entry[3] is not None and entry[4] is None for entry in sampled):
             raise ResidencyUnmeasured("no residency sample was captured during every request")
+    if not all(result["response_model_verified"] for result in results):
+        raise ResidencyUnmeasured(f"{args.engine} response did not identify the requested model")
     if args.engine == "vllm":
-        if not all(result["response_model_verified"] for result in results):
-            raise ResidencyUnmeasured("vLLM response did not identify the requested model")
         before = preflight["residency"]
         identity = (sorted(before["listener_pids"]), sorted(p["pid"] for p in before["gpu_processes"]))
         for _, _, gpu, row, error in sampled:
             if row is not None and ((sorted(row["listener_pids"]), sorted(p["pid"] for p in row["gpu_processes"])) != identity or gpu.get("gpu_uuid") != preflight.get("gpu_uuid")):
                 raise ResidencyUnmeasured("vLLM GPU or process identity changed during the benchmark")
+    server_metrics = None
+    if metrics_url:
+        inside = [entry for entry in metrics if any(
+            entry[0] >= request["_started"] and entry[1] <= request["_ended"] for request in results)]
+        usable = [entry for entry in inside if entry[4] is None]
+        if not usable:
+            errors = sorted({entry[4] for entry in inside if entry[4]})
+            if errors:
+                raise MetricsUnmeasured("server metrics probe failed during the benchmark: " + ", ".join(errors))
+            raise MetricsUnmeasured("no server metrics sample was captured during a request")
+        running = [entry[2] for entry in usable]
+        waiting = [entry[3] for entry in usable if entry[3] is not None]
+        server_metrics = {
+            "source": "vLLM Prometheus /metrics",
+            "url": metrics_url,
+            "scope": "process-wide vLLM gauges sampled inside this batch; other clients on the endpoint may be included",
+            "proves_this_batch_ran_concurrently": False,
+            "metric_names": list(PROMETHEUS_GAUGES),
+            "series": usable[-1][5]["series"],
+            "attribution": usable[-1][5]["attribution"],
+            "may_include_other_clients": True,
+            "sample_interval_seconds": args.interval,
+            "sample_count": len(usable),
+            "failed_sample_count": len(inside) - len(usable),
+            "peak_requests_running_within_batch_window": max(running),
+            "median_requests_running_within_batch_window": statistics.median(running),
+            "peak_requests_waiting_within_batch_window": max(waiting) if waiting else None,
+            "declared_client_concurrency": args.concurrency,
+            "peak_requests_running_at_least_declared_client_concurrency": max(running) >= args.concurrency,
+            "samples": [{"seconds_into_batch": round(entry[0] - start, 3),
+                         "requests_running": entry[2], "requests_waiting": entry[3]} for entry in usable],
+        }
     residency = dict(measured[-1])
     residency["model"] = args.model
     residency["model_evidence"] = (
@@ -464,14 +619,27 @@ def run_benchmark(args):
     if peak_active != args.concurrency:
         raise BenchmarkError("declared client concurrency was not offered")
     peak_inflight, full_time = request_overlap(results, args.concurrency)
-    coverage = concurrency_coverage(full_time, end - start)
+    # Coverage is measured between the first worker entry and the last worker
+    # exit; pool creation and result collection are outside that window.
+    worker_window = (max(exit for _, exit in worker_spans) - min(entry for entry, _ in worker_spans)
+                     if worker_spans else 0.0)
+    coverage = concurrency_coverage(full_time, worker_window)
+    batch_fraction = coverage_fraction(full_time, end - start)
     for result in results:
         del result["_started"], result["_ended"]
     result = summarize(results, {"residency": residency, "gpu": gpu}, args.concurrency, end-start, args.engine, args.model)
     result["peak_scheduled_client_workers"] = peak_active
     result["peak_client_inflight_requests"] = peak_inflight
     result["seconds_at_declared_client_inflight"] = full_time
-    result["fraction_of_batch_at_declared_client_inflight"] = coverage
+    result["fraction_of_client_window_at_declared_client_inflight"] = coverage
+    result["fraction_of_batch_wall_at_declared_client_inflight"] = batch_fraction
+    result["client_worker_window_seconds"] = worker_window
+    result["coverage_gate"] = {
+        "gated_fraction": "fraction_of_client_window_at_declared_client_inflight",
+        "window": "client_worker_window_seconds",
+        "threshold": 0.90,
+    }
+    result["server_metrics"] = server_metrics
     result["endpoint"] = args.base_url
     result["recorded_at_utc"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
     result["requested_requests"] = args.requests
@@ -495,6 +663,7 @@ def main(argv=None):
     parser.add_argument("--gpu-host", help="local or SSH host/alias resolving to endpoint hostname")
     parser.add_argument("--gpu-index", type=int)
     parser.add_argument("--api-key-env")
+    parser.add_argument("--metrics-url", help="optional same-origin read-only Prometheus /metrics URL for vLLM gauges")
     parser.add_argument("--interval", type=float, default=0.5)
     parser.add_argument("--timeout", type=float, default=300)
     args = parser.parse_args(argv)
@@ -503,6 +672,9 @@ def main(argv=None):
     except ProductionLoadRefused as exc:
         print(f"ProductionLoadRefused: {exc}", file=sys.stderr)
         return 3
+    except MetricsUnmeasured as exc:
+        print(f"MetricsUnmeasured: {exc}", file=sys.stderr)
+        return 5
     except ResidencyUnmeasured as exc:
         print(f"ResidencyUnmeasured: {exc}", file=sys.stderr)
         return 4

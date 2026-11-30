@@ -184,11 +184,11 @@ class BaselineTests(unittest.TestCase):
                     bench.read_stream('http://stub', 'synthetic-model', 'x', 8, None, 3)
 
     def test_multiple_choices_are_rejected_but_empty_usage_choice_is_valid(self):
-        first = {'model': 'synthetic-model', 'choices': [
+        first = {'id': 'one', 'model': 'synthetic-model', 'choices': [
             {'index': 0, 'delta': {'content': 'x'}, 'finish_reason': None}]}
-        good = {'model': 'synthetic-model', 'choices': [
+        good = {'id': 'one', 'model': 'synthetic-model', 'choices': [
             {'index': 0, 'delta': {'content': 'y'}, 'finish_reason': 'stop'}]}
-        usage = {'model': 'synthetic-model', 'choices': [],
+        usage = {'id': 'one', 'model': 'synthetic-model', 'choices': [],
                  'usage': {'prompt_tokens': 7, 'completion_tokens': 2}}
         bad = {**good, 'choices': good['choices'] * 2}
         for second, raises in ((good, False), (bad, True)):
@@ -340,8 +340,11 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual(result['declared_concurrency'], 2)
         self.assertEqual(result['peak_client_inflight_requests'], 2)
         self.assertGreater(result['seconds_at_declared_client_inflight'], 0)
-        self.assertGreater(result['fraction_of_batch_at_declared_client_inflight'], 0)
-        self.assertLessEqual(result['fraction_of_batch_at_declared_client_inflight'], 1)
+        self.assertGreater(result['fraction_of_client_window_at_declared_client_inflight'], 0)
+        self.assertLessEqual(result['fraction_of_client_window_at_declared_client_inflight'], 1)
+        self.assertLessEqual(result['fraction_of_batch_wall_at_declared_client_inflight'],
+                             result['fraction_of_client_window_at_declared_client_inflight'])
+        self.assertEqual(result['coverage_gate']['threshold'], 0.90)
         self.assertIn('server-reported model alias', result['residency']['model_evidence'])
         self.assertIn('not verified model-weight bytes', result['residency']['model_evidence'])
         self.assertEqual(result['completed_requests'], 2)

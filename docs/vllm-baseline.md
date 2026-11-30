@@ -42,16 +42,49 @@ median time from dispatch to the first generated content/reasoning chunk,
 and aggregate output tokens divided by batch wall time. It verifies that the
 declared concurrency was reached by overlapping client request intervals and
 reports `peak_client_inflight_requests`. It also reports
-`seconds_at_declared_client_inflight` and
-`fraction_of_batch_at_declared_client_inflight`: startup, ramp-up, and a tail
-when requests finish can reduce that fraction. It refuses to emit throughput
-unless the declared concurrency is maintained for at least 90% of batch wall
-time; the accepted throughput still includes any remaining startup and tail.
+`seconds_at_declared_client_inflight` and two fractions over different
+denominators: `fraction_of_client_window_at_declared_client_inflight`
+(`client_worker_window_seconds`, first worker entry to last worker exit) and
+`fraction_of_batch_wall_at_declared_client_inflight` (the full
+`wall_seconds`). Startup, ramp-up, and a tail when requests finish can reduce
+both. Only the client-window fraction is gated: the run is refused unless it
+reaches 0.90, so thread-pool creation and result collection are not charged
+against coverage, and `coverage_gate` records which fraction was gated and at
+what threshold. The accepted throughput still includes any remaining startup
+and tail.
 Client request overlap is not proof of simultaneous server scheduling or GPU execution. The approximate
 decode rate uses `(completion tokens - 1) / (last generated chunk time - first
 generated chunk time)` per request, then takes the median. A stream chunk can
 contain multiple tokens and network buffering shifts these timestamps, so
-this is not server-internal decode speed. A missing usable interval is null.
+this is not server-internal decode speed. Each request in `samples` also records
+`content_chunks`, the number of stream frames that carried content, reasoning,
+or tool-call output, so a claimed completion-token count can be compared with
+output actually observed. A missing usable interval is null.
+
+`--metrics-url` optionally polls `vllm:num_requests_running` and
+`vllm:num_requests_waiting` from the endpoint's own Prometheus text once per
+sampling interval, with plain GETs only. The URL must share the endpoint's
+scheme, host, and port, so an API key is never sent to another origin. When the
+flag is set, the receipt's `server_metrics` block reports the peak and median
+`peak_requests_running_within_batch_window`, the peak queue depth
+(`peak_requests_waiting_within_batch_window`), the sampled URL, and per-metric
+`series` provenance. These are process-wide gauges: they can include other
+clients of the same endpoint, so the block states its `scope` and carries
+`proves_this_batch_ran_concurrently: false`. The comparison field
+`peak_requests_running_at_least_declared_client_concurrency` says only that
+the gauge was at least as large as the client concurrency at some sample; it
+does not show that these requests were the ones running. Gauges also say
+nothing about kernel occupancy. A metric's series must be consistently
+labeled: labeled and unlabeled series for one metric, or several unlabeled
+series, are ambiguous and refused rather than summed, and labeled series must
+name the requested model. Series naming several models are refused when no
+model was requested, and series for one model on several engines are summed
+with the series count recorded. The block also reports `attribution`:
+`model-scoped` when every gauge carries a matching model label, `process-wide`
+when none does, and `mixed` when the two gauges disagree, so a model-scoped
+running count is never silently compared with a global queue depth. Without the flag no metrics request is made. If no
+sample lands inside a request, the run fails closed with `MetricsUnmeasured`
+(exit 5) and emits no throughput.
 Streaming usage is requested with `stream_options.include_usage`, as in the
 [vLLM documentation](https://docs.vllm.ai/en/latest/features/per_request_metrics/).
 
@@ -65,9 +98,10 @@ may finish before a complete SSH telemetry probe and are refused even if the
 model was actually resident. The sample interval
 and cold or warm state should accompany comparisons. The
 default prompt and temperature are deterministic settings, not a guarantee of
-identical tokens across engines. Partial streams, changing response IDs,
-multiple or nonzero choice indexes, and unsupported finish reasons fail the
-run. Each request records whether it ended with `stop` or `length`.
+identical tokens across engines. Partial streams, streams that never carry a
+response ID, changing response IDs, multiple or nonzero choice indexes,
+unsupported finish reasons, and a response that never names the requested
+model (for either engine) fail the run. Each request records whether it ended with `stop` or `length`.
 
 For a local Ollama run on GPU 0 (this will load the chosen model):
 
