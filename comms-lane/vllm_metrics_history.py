@@ -1,0 +1,237 @@
+"""Sample a vLLM endpoint's metrics into JSONL history, because /metrics is cumulative.
+
+WHY THIS EXISTS, STATED AS THE MEASURED LOSS
+--------------------------------------------
+Every counter vLLM exposes on /metrics is CUMULATIVE SINCE PROCESS START: there is
+no per-minute history, no preemption log, and the INFO log carries no per-request
+line. When this lab went looking for what happened during a window of garbled
+replies, the answer was unrecoverable in three separate ways at once:
+
+  * `num_preemptions_total` was a single number with no timestamp, so "did it
+    preempt during the bad window" could not be asked after the fact.
+  * the metrics endpoint was read once, by hand, so there was no previous sample
+    to subtract from.
+  * the log is overwritten on the next launch, so a restart erased the window.
+
+A cumulative counter is not evidence of anything without a second reading. This
+tool takes the second reading, on a cadence, and keeps it.
+
+WHAT IT RECORDS
+---------------
+One JSONL line per sample: wall clock, a monotonic elapsed, and the deltas against
+the previous sample for every counter, plus the gauges as read. Delta is the whole
+point -- `num_preemptions_total` going 0 -> 3 between two samples is an event;
+3 is just a number.
+
+THE HONEST LIMITS, WHICH THE OUTPUT STATES RATHER THAN HIDES
+-----------------------------------------------------------
+1. A processes COUNTER RESET is not a zero delta. If vLLM restarts between two
+   samples every cumulative counter falls to a smaller value. This tool reports
+   `counter_reset: true` and refuses to emit a negative delta, because a restart
+   reported as "-1904 tokens" would be a measurement of nothing. A restart is
+   itself the most useful thing a sampler can catch: it wipes the KV cache and
+   the log.
+2. A MISSED SAMPLE is not a quiet window. If an endpoint is unreachable for three
+   intervals, that gap is recorded as an UNREACHABLE line, never skipped -- a
+   sample with no line would read as "nothing happened".
+3. Gauges are instants, not averages. `num_requests_running` read once a minute
+   says nothing about the second between reads; it is recorded as a point sample
+   and labelled a gauge so nobody averages it by accident.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+
+DEFAULT_INTERVAL = 10.0
+
+#: Counters whose DELTA is the event. `_total`/`_sum`/`_count` suffixes are
+#: cumulative in Prometheus by convention; the buckets are cumulative too and are
+#: skipped because a histogram's useful summary is its sum/count pair, not 14
+#: re-encoded thresholds.
+COUNTER_SUFFIXES = ("_total", "_sum", "_count")
+
+#: Gauges: current value, meaningless to difference.
+GAUGE_NAMES = (
+    "vllm:num_requests_running",
+    "vllm:num_requests_waiting",
+    "vllm:kv_cache_usage_perc",
+)
+
+
+def parse(text: str) -> dict[str, float]:
+    """Every vllm series, summed per metric name (labels dropped).
+
+    Summing across label sets is right for a TOTAL and wrong for a per-model
+    breakdown, so the caller gets one number per metric; a deployment serving
+    several models should sample this per model instead.
+    """
+    totals: dict[str, float] = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.rsplit(None, 1)
+        if len(parts) != 2:
+            continue
+        name = parts[0].split("{", 1)[0]
+        if not name.startswith("vllm:") or name.endswith("_bucket"):
+            continue
+        try:
+            value = float(parts[1])
+        except ValueError:
+            continue
+        if not math.isfinite(value):
+            continue
+        totals[name] = totals.get(name, 0.0) + value
+    return totals
+
+
+def classify(name: str) -> str:
+    if name in GAUGE_NAMES:
+        return "gauge"
+    if name.endswith(COUNTER_SUFFIXES):
+        return "counter"
+    return "other"
+
+
+def diff(previous: dict[str, float] | None, current: dict[str, float]) -> dict:
+    """Deltas for counters, values for gauges, and a reset flag.
+
+    A counter that went DOWN means the process restarted. That is reported once,
+    as `counter_reset`, and NO delta is emitted for that sample: emitting
+    `max(0, cur-prev)` would hide the restart behind a plausible zero.
+    """
+    if previous is None:
+        return {"counters": {}, "gauges": {n: current.get(n) for n in GAUGE_NAMES
+                                           if n in current}, "counter_reset": False}
+    # A reset is any DECREASE in a cumulative metric. One is enough.
+    reset = any(current.get(name, 0.0) < value
+                for name, value in previous.items() if classify(name) == "counter")
+    counters: dict[str, float] = {}
+    if not reset:
+        for name, value in current.items():
+            if classify(name) != "counter":
+                continue
+            before = previous.get(name)
+            if before is None:
+                continue  # appeared mid-run: no baseline, so no delta
+            counters[name] = value - before
+    return {"counters": counters,
+            "gauges": {n: current.get(n) for n in GAUGE_NAMES if n in current},
+            "counter_reset": reset}
+
+
+def sample_once(metrics_url: str, timeout: float) -> tuple[dict[str, float] | None, str | None]:
+    """Read the endpoint. Returns (values, None) or (None, why-it-failed)."""
+    try:
+        with urllib.request.urlopen(metrics_url, timeout=timeout) as response:
+            body = response.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        return None, "http_%d" % exc.code
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        return None, type(exc).__name__
+    values = parse(body)
+    if not values:
+        # An endpoint that answers 200 with no vllm: series is NOT a quiet
+        # endpoint; it is the wrong endpoint or a different exporter.
+        return None, "no_vllm_series"
+    return values, None
+
+
+def summarize(records: list[dict]) -> dict:
+    """What a reader needs from a history: restarts, preemptions, and coverage."""
+    reachable = [r for r in records if r.get("status") == "sampled"]
+    unreachable = [r for r in records if r.get("status") == "unreachable"]
+    resets = [r for r in reachable if r.get("counter_reset")]
+    preemptions = sum(r.get("counters", {}).get("vllm:num_preemptions_total", 0.0)
+                      for r in reachable)
+    requests = sum(r.get("counters", {}).get("vllm:request_success_total", 0.0)
+                   for r in reachable)
+    return {
+        "samples": len(records),
+        "sampled": len(reachable),
+        "unreachable": len(unreachable),
+        "counter_resets": len(resets),
+        "preemptions_in_window": preemptions,
+        "requests_in_window": requests,
+        # The distinction that matters: no preemptions in a window where nothing
+        # was served is not "no preemptions under load".
+        "preemptions_per_request": (preemptions / requests) if requests else None,
+        "window_seconds": (records[-1]["t"] - records[0]["t"]) if len(records) > 1 else 0,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Sample vLLM metrics into history.")
+    parser.add_argument("--metrics-url", default="http://127.0.0.1:8000/metrics")
+    parser.add_argument("--out", default="vllm-metrics.jsonl")
+    parser.add_argument("--interval", type=float, default=DEFAULT_INTERVAL)
+    parser.add_argument("--samples", type=int, default=0,
+                        help="stop after N samples (0 = run until interrupted)")
+    parser.add_argument("--timeout", type=float, default=8.0)
+    args = parser.parse_args(argv)
+
+    previous = None
+    records: list[dict] = []
+    started = time.time()
+    index = 0
+    try:
+        while True:
+            index += 1
+            values, failure = sample_once(args.metrics_url, args.timeout)
+            record = {"t": time.time(), "elapsed_s": round(time.time() - started, 1),
+                      "i": index}
+            if values is None:
+                record.update({"status": "unreachable", "reason": failure})
+            else:
+                record.update({"status": "sampled", **diff(previous, values)})
+                previous = values
+            records.append(record)
+            with open(args.out, "a", encoding="utf-8") as handle:
+                handle.write(json.dumps(record) + "\n")
+
+            if record["status"] == "unreachable":
+                print("  %5.1fs  UNREACHABLE (%s)" % (record["elapsed_s"], failure))
+            elif record.get("counter_reset"):
+                print("  %5.1fs  COUNTER RESET -- the server restarted between samples"
+                      % record["elapsed_s"])
+            else:
+                c = record["counters"]
+                print("  %5.1fs  req+%-4.0f prompt+%-6.0f gen+%-6.0f preempt+%-3.0f running=%s"
+                      % (record["elapsed_s"],
+                         c.get("vllm:request_success_total", 0.0),
+                         c.get("vllm:prompt_tokens_total", 0.0),
+                         c.get("vllm:generation_tokens_total", 0.0),
+                         c.get("vllm:num_preemptions_total", 0.0),
+                         record["gauges"].get("vllm:num_requests_running")))
+
+            if args.samples and index >= args.samples:
+                break
+            time.sleep(args.interval)
+    except KeyboardInterrupt:
+        pass
+
+    result = summarize(records)
+    print()
+    print("  sampled %d, unreachable %d, counter_resets %d over %.0fs"
+          % (result["sampled"], result["unreachable"], result["counter_resets"],
+             result["window_seconds"]))
+    print("  preemptions in window %g, requests %g, per-request %s"
+          % (result["preemptions_in_window"], result["requests_in_window"],
+             result["preemptions_per_request"]))
+    with open(args.out, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps({"summary": result}) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
