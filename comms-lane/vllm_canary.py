@@ -270,6 +270,47 @@ def run_one(base_url: str, model: str, prompt: str, params: dict,
     }
 
 
+def greedy_drift(records: list[dict]) -> tuple[dict[str, int], list[str], list[str]]:
+    """(drift, unmeasurable_cases, compared_cases) for greedy-arm records.
+
+    A BYTE-IDENTITY CLAIM NEEDS TWO TRIALS, AND ONE TRIAL IS NOT ONE VOTE.
+    MEASURED 2026-12-08 at a1e8c6a: run with the default `--runs 1`, every case
+    contributes exactly ONE greedy record, so each set below held one element,
+    `len(texts) > 1` was never true, and drift was {} BY CONSTRUCTION. The report
+    then printed "greedy drift: none (temperature 0 was byte-identical)" --
+    asserting byte-identity that was never compared.
+
+    Beside that print, in the same run on the same endpoint, the invariance tool
+    measured the opposite:
+
+        --levels 1,8  ->  c=1 INVARIANT, c=8 DIVERGENT, 3 distinct outputs,
+                          first departure ' ensuring' -> ' several', gap 0.0334 nats
+
+    So the canary said "identical" and the fleet said "divergent", and the canary
+    was the one with no measurement behind the word. This is the lane's own
+    standing defect -- a tool reporting 0 total is a broken tool, not empty data --
+    on the determinism axis, and it is the reason `--runs` exists.
+
+    THREE STATES, because two is not enough:
+        drift non-empty          a case produced different bytes across trials
+        drift empty, a case at   NOT COMPUTABLE -- nothing was compared
+        fewer than 2 trials
+        drift empty, all cases   a real "none"
+        at >= 2 trials
+    """
+    greedy: dict[str, set[str]] = {}
+    trials: dict[str, int] = {}
+    for record in records:
+        if record.get("arm") == "greedy" and record.get("status") == "measured":
+            case = record["case"]
+            greedy.setdefault(case, set()).add(record.get("text") or "")
+            trials[case] = trials.get(case, 0) + 1
+    drift = {case: len(texts) for case, texts in greedy.items() if len(texts) > 1}
+    unmeasurable = sorted(c for c, n in trials.items() if n < 2)
+    compared = sorted(c for c, n in trials.items() if n >= 2)
+    return drift, unmeasurable, compared
+
+
 def summary(records: list[dict]) -> dict:
     """The rate, stated with its denominator and its unmeasured count.
 
@@ -379,14 +420,30 @@ def main(argv: list[str] | None = None) -> int:
     # Greedy determinism is its own claim: the same prompt at temperature 0 must
     # produce the same bytes. A difference here means SERVING changed under a
     # fixed input, which is the strongest signal available and needs no reference.
-    greedy: dict[str, set[str]] = {}
-    for record in records:
-        if record.get("arm") == "greedy" and record.get("status") == "measured":
-            greedy.setdefault(record["case"], set()).add(record.get("text") or "")
-    drift = {case: len(texts) for case, texts in greedy.items() if len(texts) > 1}
+    # A BYTE-IDENTITY CLAIM NEEDS TWO TRIALS, AND ONE TRIAL IS NOT ONE VOTE.
+    # MEASURED 2026-12-08 at a1e8c6a: run with the default --runs 1, every case
+    # contributes exactly ONE greedy record, so each set below holds one element,
+    # `len(texts) > 1` is never true, and drift is {} BY CONSTRUCTION. The report
+    # below then printed "greedy drift: none (temperature 0 was byte-identical)" --
+    # asserting byte-identity that was never compared.
+    #
+    # Beside that print, in the same run on the same endpoint, the invariance tool
+    # measured the opposite:
+    #
+    #   --levels 1,8  ->  c=1 INVARIANT, c=8 DIVERGENT, 3 distinct outputs,
+    #                     first departure ' ensuring' -> ' several', gap 0.0334 nats
+    #
+    # So the canary said "identical" and the fleet said "divergent", and the
+    # canary was the one with no measurement behind the word. This is the lane's
+    # own standing defect -- a tool reporting 0 total is a broken tool, not empty
+    # data -- on the determinism axis, and it is the reason --runs exists.
+    drift, drift_unmeasurable, drift_compared = greedy_drift(records)
 
     result = summary(records)
     result["greedy_drift"] = drift
+    result["greedy_drift_cases_compared"] = drift_compared
+    result["greedy_drift_unmeasurable"] = drift_unmeasurable
+    result["greedy_drift_computable"] = bool(drift_compared) and not drift_unmeasurable
     result["endpoint"] = args.base_url
     result["model"] = args.model
 
@@ -415,8 +472,15 @@ def main(argv: list[str] | None = None) -> int:
     elif drift:
         print("  GREEDY DRIFT AT CONCURRENCY 1: %s -- serving changed under a "
               "fixed input; this is a real finding" % drift)
+    elif drift_unmeasurable:
+        # THE HONEST THIRD STATE. Not "none" (nothing was compared) and not a
+        # finding (nothing diverged) -- the question was never asked.
+        print("  greedy drift: NOT COMPUTABLE -- %d of %d greedy case(s) had ONE "
+              "trial; pass --runs 2 to compare bytes"
+              % (len(drift_unmeasurable), len(greedy_trials)))
     else:
-        print("  greedy drift: none (temperature 0 was byte-identical)")
+        print("  greedy drift: none (%d case(s) compared over >=2 trials each; "
+              "temperature 0 was byte-identical)" % len(drift_compared))
 
     if args.jsonl:
         # APPEND, NOT TRUNCATE. A canary's purpose is to compare this run against
