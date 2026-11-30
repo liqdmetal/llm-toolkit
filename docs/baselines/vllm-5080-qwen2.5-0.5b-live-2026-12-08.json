@@ -1,0 +1,39 @@
+{
+  "engine": "vllm",
+  "engine_version": "0.34.0",
+  "model": "Qwen2.5-0.5B-Instruct",
+  "served_name": "qwen2.5-0.5b",
+  "dtype": "bfloat16",
+  "served_dtype_note": "model declares bfloat16; 0 'Casting torch.bfloat16 to torch.float16' warnings in this process's log",
+  "turbo": "torch.compile + CUDAGraphMode.FULL_AND_PIECEWISE, attention backend FLASH_ATTN (FA2)",
+  "argv": "--host 127.0.0.1 --port 8000 --max-model-len 2048 --gpu-memory-utilization 0.55 --dtype bfloat16 --served-model-name qwen2.5-0.5b",
+  "decode_tok_s": 551.7,
+  "ttft_seconds": 0.028,
+  "decode_method": "delta between two run lengths, TTFT cancelled",
+  "naive_short_tok_s": 372.1,
+  "naive_long_tok_s": 520.3,
+  "throughput_by_concurrency": {
+    "1": {
+      "wall_s": 0.235,
+      "tokens": 116,
+      "agg_tok_s": 493.6
+    },
+    "8": {
+      "wall_s": 0.281,
+      "tokens": 888,
+      "agg_tok_s": 3160.1
+    },
+    "32": {
+      "wall_s": 0.344,
+      "tokens": 3755,
+      "agg_tok_s": 10915.7
+    }
+  },
+  "prefix_cache_hits": 27648.0,
+  "prefix_cache_queries": 59298.0,
+  "preemptions_total": 0.0,
+  "requests_total": 673.0,
+  "garble_canary": "0 tagged of 130+ turns across sequential and c=8/16 batched shapes",
+  "batch_invariance_measured": "DIVERGENT at c>=2 (2 distinct of 8, 3/3 trials); INVARIANT at c=1",
+  "recorded_at_utc": "2026-11-30T06:18:29Z"
+}
