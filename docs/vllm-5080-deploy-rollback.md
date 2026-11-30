@@ -5,7 +5,11 @@ Where something is unmeasured this document says so rather than filling the gap.
 
 ## What is actually running
 
-    PID 9286, started Sun Nov 29 20:35:02 2026
+Re-measured **2026-12-08**. The PID below is from that run; the argv is unchanged
+from 2026-11-29.
+
+    PID 379 (the `vllm serve` process), under wrapper PID 298
+    uptime at measurement: 01:55:14
     /root/vllm-lab/bin/python /root/vllm-lab/bin/vllm serve Qwen/Qwen2.5-0.5B-Instruct \
       --host 127.0.0.1 --port 8000 \
       --max-model-len 2048 \
@@ -26,6 +30,27 @@ Where something is unmeasured this document says so rather than filling the gap.
 | auth | **none** | no `--api-key`; see the auth section |
 | VRAM | 10,793 MiB of 16,303 MiB | `nvidia-smi` |
 | temperature | 32–33 °C idle under light load | `nvidia-smi` |
+
+### The launch shape matters more than the PID — this is the real crash cause
+
+vLLM must be started from a shell that then **stays alive**. The wrapper
+observed running on 2026-12-08:
+
+    bash -c 'mount -o remount,size=12G /dev/shm 2>/dev/null; cd /root; \
+      export LD_LIBRARY_PATH=/usr/lib/wsl/lib:; \
+      export VLLM_WORKER_MULTIPROC_METHOD=spawn; \
+      /root/vllm-lab/bin/vllm serve ... > /root/serve-final-1208.log 2>&1 & \
+      sleep infinity'
+
+WSL **terminates the distro, and vLLM with it, the moment the last launching
+shell exits.** Measured on 2026-11-30: after each of two `nohup`-style starts,
+`wsl -l --running` reported "no running distributions", the log was empty, and
+the 10.5 GB of VRAM had been released. `nohup` is not sufficient; `sleep
+infinity` in the launching shell is what holds the distro up. Every "vLLM is
+DOWN" finding that day traces to this, not to a vLLM fault.
+
+`/dev/shm` also **resets to 2.9 GB on every distro start**, and the remount needs
+`-u root`. On 2.9 GB decode measured **341 tok/s**; on 12 GB, **421 tok/s**.
 
 ### There is no supervisor, and that is the largest reliability gap here
 

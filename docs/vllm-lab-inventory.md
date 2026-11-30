@@ -251,3 +251,25 @@ on Windows. Reads were `nvidia-smi`, `ss -tlnp`, `systemctl show -p ExecStart`,
 exercised on all three serving lanes: unkeyed plus keyed `/v1/models` on the 5090, and an
 unauthenticated `/api/tags` against ollama on the 3090 and the 5080. The 3090's vLLM on
 :8082 remains configuration evidence only — it was not called.
+
+---
+
+## Re-measured 2026-12-08 — two rows above no longer hold
+
+The table at the top is a **2026-11-29 snapshot** and is kept as written so the
+change is visible rather than quietly overwritten. Two of its rows are false
+today. Every figure below came from a command run on this box on 2026-12-08.
+
+| Host | what the 11-29 table said | measured 2026-12-08 | command |
+|---|---|---|---|
+| **5080** | `ollama 0.40.19` on `11434`, DEPLOYED | **ollama is GONE** (`:11434` → `000`, connection refused); **vLLM 0.34.0 now serves `:8000`** | `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:11434/api/tags` → `000`; `curl .../8000/health` → `200` |
+| **3090** | `vLLM 0.34.0 (vllm-qwen38-graph.service)` on `8082`, DEPLOYED | **vLLM is ABSENT, not merely stopped**: the module does not import and nothing listens on `8082`. Only `ollama` (`:11434`) and `llama-server` (`:8090`) remain | `ssh 3090 '/usr/bin/python3 -c "import vllm"'` → `ModuleNotFoundError: No module named 'vllm'`; `ss -ltn \| grep 8082` → not listening |
+| **5090** | vLLM 0.34.0 on `8081`, key-gated | **unchanged and still true** | `curl .../8081/v1/models` unkeyed → `401` |
+| **nous** `:8099` | — | live, keyless | `curl .../8099/v1/models` → `200` |
+
+The 3090 row is the one that matters. "DEPLOYED" is a claim about state, and the
+state moved: a `systemctl` check alone would have shown the *ollama* unit running
+and read as "the box is serving", which is how a missing vLLM survives a status
+check. The distinction the rosetta and spore lanes keep rediscovering applies
+here too — **absent is not stopped** — so the row is corrected on the evidence of
+an import failure and an empty port, not on a unit list.

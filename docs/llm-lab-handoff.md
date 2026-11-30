@@ -15,9 +15,9 @@ talks to any of them by changing a base URL.
 
 | host | GPU | VRAM | what serves | port | state |
 |---|---|---|---|---|---|
-| DESKTOP-V52NF2O | RTX 5080 | 16,303 MiB | vLLM 0.34.0, Qwen2.5-0.5B-Instruct bf16 | `127.0.0.1:8000` | live, health 200 |
+| DESKTOP-V52NF2O | RTX 5080 | 16,303 MiB | vLLM 0.34.0, Qwen2.5-0.5B-Instruct **bf16** (argv `--dtype bfloat16`); ollama is **gone** (`:11434` → `000`) | `127.0.0.1:8000` | live, health 200 |
 | 203.0.113.10 (`.232`) | RTX 5090 | 32,607 MiB | vLLM 0.34.0, q40b-q3k GGUF Q3_K | `:8081` | live, **key-gated (401)** |
-| 203.0.113.11 (`.124`) | RTX 3090 | 24,576 MiB | llama-server + ollama | `:8090`, `:11434` | live, **no vLLM** |
+| 203.0.113.11 (`.124`) | RTX 3090 | 24,576 MiB | `llama-server` + ollama; **vLLM ABSENT** (`import vllm` → `ModuleNotFoundError`, `:8082` not listening) | `:8090`, `:11434` | live, **no vLLM installed** |
 | 203.0.113.12 (redbox) | — | — | — | — | **down, 100% packet loss** |
 
 There is no RTX 4060 on any reachable host. The original four-machine plan named
@@ -176,10 +176,13 @@ Stated so nobody inherits a false impression:
 
 - **No supervisor.** Highest-value remaining work: a Scheduled Task that runs the
   keepalive and restarts vLLM on crash.
-- **3090 has no vLLM at all** — not even `pip`. It has 21.5 GB free and SELinux
-  is Enforcing, so this is an install, not a restart. Its ollama is CPU inference
-  (`size_vram` 270 MB against a 19.4 GB model), so that lane is not using the
-  card.
+- **3090 has no vLLM at all** — not even `pip`. Re-measured 2026-12-08:
+  `ssh 3090 '/usr/bin/python3 -c "import vllm"'` → `ModuleNotFoundError: No module
+  named 'vllm'`, and nothing listens on `:8082`. So the 11-29 inventory row that
+  called `vllm-qwen38-graph.service` DEPLOYED describes a unit that is no longer
+  there. It has ~21 GB free VRAM and SELinux is Enforcing, so this is an install,
+  not a restart. Its ollama is CPU inference (`size_vram` 270 MB against a 19.4 GB
+  model), so that lane is not using the card.
 - **5090 has 3.2 GB of disk free** (96% full) and its worker runs
   `--disable-prefix-caching` with `compilation-config mode 0` — both measured
   levers left off.
