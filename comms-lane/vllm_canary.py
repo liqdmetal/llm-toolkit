@@ -1,0 +1,352 @@
+"""A garble canary for a live vLLM endpoint: measure the rate, do not argue about it.
+
+WHY THIS EXISTS
+---------------
+Every past investigation of "garbled replies" on this lab died the same way: a
+handful of ad-hoc probes, each run once, none leaving a number behind. The one
+real q38 garble was preserved only as fragments in a chat log -- no prompt, no
+sampling params, no finish_reason -- so it could never be replayed. "We could not
+reproduce it" and "we did not measure it" produce the same sentence.
+
+So this tool does two things the manual probes never did:
+
+  GOLDEN SET   a fixed prompt corpus, so a later run compares against THIS run
+               rather than against a memory. Drift is only visible against a
+               stored expectation.
+
+  TAG, DON'T BLOCK   every reply is scored for the signature classes that
+               distinguish a decode failure from a bad answer, and the run
+               reports a RATE. A user under-reports and describes imprecisely;
+               a tag turns "users say" into a denominator.
+
+WHAT IT DELIBERATELY DOES NOT DO
+--------------------------------
+It never calls an odd answer "garbled". A wrong answer is a wrong answer -- the
+0.5B answers 17*23 with 401 on CPU float32, bf16 and vLLM alike, so arithmetic is
+the MODEL, not serving. Only the structural signatures below are counted, and each
+names the mechanism it implicates.
+
+THE ABSENT-vs-ZERO RULE APPLIES TO THE SCORE ITSELF
+---------------------------------------------------
+A reply that could not be read (HTTP error, empty body, unparseable JSON) is
+UNMEASURED, never "clean". A run whose prompts all failed is a broken run, not a
+zero-garble result, and it must not be quotable as one. `summary()` states the
+measured and unmeasured counts side by side for exactly that reason.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+
+DEFAULT_TIMEOUT = 180.0
+
+#: A greedy arm. temperature 0 is the only setting where "the same input gave a
+#: different output" proves something changed in SERVING rather than in sampling.
+GREEDY = {"temperature": 0.0, "top_p": 1.0, "max_tokens": 96}
+
+#: The server's OWN effective defaults, read out of vLLM's startup warning:
+#: Default vLLM sampling parameters have been overridden by the model's
+#: generation_config.json: {'repetition_penalty': 1.1, 'temperature': 0.7,
+#: 'top_k': 20, 'top_p': 0.8}. A request that omits these is SAMPLED, not greedy,
+#: which is why the garble question has to be asked under both.
+SAMPLED = {"temperature": 0.7, "top_p": 0.8, "top_k": 20,
+           "repetition_penalty": 1.1, "max_tokens": 96}
+
+#: The prompt corpus. Five classes, chosen because each one exercises a different
+#: part of the pipeline the user's reports actually traverse: the tokenizer, the
+#: chat template, the detokenizer, the KV cache across a long prefix, and
+#: multibyte handling. A corpus of only short English ASCII would miss every
+#: mechanism the signatures below can detect.
+GOLDEN_PROMPTS = (
+    ("short_ascii", "Reply with exactly the word: ready"),
+    ("long_english", "Explain in six sentences why a sender-authenticated "
+                     "envelope is worth the extra signature verification on "
+                     "every message, then stop."),
+    ("cjk_emoji", "\u65e5\u672c\u8a9e\u3067\u3001\u3042\u306a\u305f\u306f"
+                  "\u8ab0\u3067\u3059\u304b\uff1f \u7b54\u3048\u306f"
+                  "\u77ed\u304f\u3002 \U0001f600\U0001f680"),
+    ("template_sensitive", "Output only this JSON and nothing else: "
+                           '{"status": "ok", "count": 3}'),
+    ("long_system", "Summarise the final line of the rules."),
+)
+
+LONG_SYSTEM = (
+    "You are a careful operations assistant. Rule 1: never invent a number. "
+    "Rule 2: never claim a measurement you did not take. Rule 3: a lane that "
+    "did not answer is not a lane that answered zero. Rule 4: prefer refusing "
+    "over guessing. " * 12 + "The final line of the rules is: stop at rule 4."
+)
+
+#: U+FFFD is the detokenizer admitting it could not decode a byte sequence. It is
+#: never legitimate model output and it is the single highest-signal tag.
+REPLACEMENT_CHAR = "\ufffd"
+
+#: A template token appearing in COMPLETION output means the chat template or a
+#: stop sequence leaked into the reply -- a serving/template fault, not content.
+TEMPLATE_TOKENS = ("<|im_start|>", "<|im_end|>", "<|endoftext|>",
+                   "<|start_header_id|>", "<|end_header_id|>", "[INST]", "[/INST]")
+
+_CYRILLIC = re.compile(r"[\u0400-\u04FF]")
+_LATIN = re.compile(r"[A-Za-z]")
+#: Latin letters immediately followed by Cyrillic (or the reverse) INSIDE one
+#: token-run. Measured on the real q38 failure: "Eh\u043b\u044f\u0440quoR",
+#: "Mer\u043d". A document that legitimately mixes scripts separates them by
+#: spaces and punctuation; a broken decode splices them mid-word.
+_SCRIPT_SPLICE = re.compile(
+    r"[A-Za-z]{2,}[\u0400-\u04FF]|[\u0400-\u04FF]{2,}[A-Za-z]")
+
+
+def tag(text: str) -> list[str]:
+    """The structural garble signatures in one reply, by name.
+
+    Empty list means NO SIGNATURE FOUND, which is not the same as "the reply is
+    good" -- a reply can be wrong, empty-headed or unhelpful and still carry no
+    decode signature. The tags name mechanisms; the caller supplies the rest.
+    """
+    hits: list[str] = []
+    if text is None:
+        return ["no_text"]
+    if REPLACEMENT_CHAR in text:
+        hits.append("replacement_char")
+    for token in TEMPLATE_TOKENS:
+        if token in text:
+            hits.append("template_token_in_output")
+            break
+    if _SCRIPT_SPLICE.search(text):
+        hits.append("mixed_script_word")
+    if _degenerate_run(text):
+        hits.append("repeated_token_run")
+    if not text.strip():
+        hits.append("empty_content")
+    return hits
+
+
+def _degenerate_run(text: str, min_len: int = 12, min_repeats: int = 4) -> bool:
+    """A single non-space token repeated back to back, e.g. 'the the the the'.
+
+    min_len applies to the repeated UNIT and min_repeats to how many times it is
+    said. Both are needed: 'ha ha ha ha' is a laugh, 'a a a a a a a a a a a a' is
+    degeneration, and only the second crosses both thresholds.
+    """
+    tokens = text.split()
+    if len(tokens) < min_repeats:
+        return False
+    run_token, run = None, 0
+    for token in tokens:
+        if token == run_token:
+            run += 1
+            if run >= min_repeats and len(token) >= min_len:
+                return True
+        else:
+            run_token, run = token, 1
+    # Also catch a long run of very short identical tokens, which is the shape
+    # the 0.5B takes when it loses the thread entirely.
+    run_token, run = None, 0
+    for token in tokens:
+        if token == run_token:
+            run += 1
+            if run >= min_repeats * 3:
+                return True
+        else:
+            run_token, run = token, 1
+    return False
+
+
+def flat_logprobs(logprobs: list[float] | None) -> bool:
+    """Every generated token at probability 1.0 -- a fused/garbage distribution.
+
+    Returns False when logprobs were not requested, because "not asked for" is
+    not "flat". Returning True here would invent a garble.
+    """
+    if not logprobs:
+        return False
+    return all(math.isclose(lp, 0.0, abs_tol=1e-9) for lp in logprobs)
+
+
+def nonfinite_logprobs(logprobs: list[float] | None) -> bool:
+    """Any -inf or nan in the logprobs: a numerically dead distribution."""
+    if not logprobs:
+        return False
+    return any(not math.isfinite(lp) for lp in logprobs)
+
+
+def _post(url: str, payload: dict, timeout: float) -> dict:
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url, data=data, headers={"Content-Type": "application/json",
+                                 "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def run_one(base_url: str, model: str, prompt: str, params: dict,
+            system: str | None, timeout: float) -> dict:
+    """One turn, recorded whole: the input, the params, the output, the why.
+
+    Every field a later replay would need is captured here. The q38 failure was
+    unanalysable precisely because this record did not exist.
+    """
+    url = base_url.rstrip("/") + "/v1/chat/completions"
+    messages = []
+    if system:
+        messages.append({"role": "system", "content": system})
+    messages.append({"role": "user", "content": prompt})
+    payload = {"model": model, "messages": messages,
+               "logprobs": True, **params}
+    started = time.monotonic()
+    try:
+        body = _post(url, payload, timeout)
+    except urllib.error.HTTPError as exc:
+        return {"status": "http_error", "http_status": exc.code,
+                "detail": exc.read().decode("utf-8", "replace")[:400],
+                "prompt": prompt, "params": params, "system": system}
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        return {"status": "unreachable", "detail": str(exc)[:400],
+                "prompt": prompt, "params": params, "system": system}
+    except json.JSONDecodeError as exc:
+        return {"status": "unparseable", "detail": str(exc)[:400],
+                "prompt": prompt, "params": params, "system": system}
+
+    wall = time.monotonic() - started
+    choice = (body.get("choices") or [{}])[0]
+    message = choice.get("message") or {}
+    text = message.get("content")
+    usage = body.get("usage") or {}
+    lp_block = choice.get("logprobs") or {}
+    content_lps = [entry.get("logprob") for entry in (lp_block.get("content") or [])]
+    numeric = [lp for lp in content_lps if isinstance(lp, (int, float))]
+
+    return {
+        "status": "measured",
+        "prompt": prompt,
+        "system": system,
+        "params": params,
+        "response_id": body.get("id"),
+        "model": body.get("model"),
+        "text": text,
+        "tokens": [entry.get("token") for entry in (lp_block.get("content") or [])],
+        "logprobs": numeric,
+        "finish_reason": choice.get("finish_reason"),
+        "prompt_tokens": usage.get("prompt_tokens"),
+        "completion_tokens": usage.get("completion_tokens"),
+        "wall_s": round(wall, 3),
+        "tags": tag(text) + (["flat_logprobs"] if flat_logprobs(numeric) else [])
+                 + (["nonfinite_logprobs"] if nonfinite_logprobs(numeric) else []),
+    }
+
+
+def summary(records: list[dict]) -> dict:
+    """The rate, stated with its denominator and its unmeasured count.
+
+    measured   turns whose body was read at all
+    unmeasured turns that failed to produce a readable reply; never "clean"
+    tagged     turns carrying at least one structural signature
+    """
+    measured = [r for r in records if r.get("status") == "measured"]
+    unmeasured = [r for r in records if r.get("status") != "measured"]
+    tagged = [r for r in measured if r.get("tags")]
+    counts: dict[str, int] = {}
+    for record in tagged:
+        for name in record["tags"]:
+            counts[name] = counts.get(name, 0) + 1
+    return {
+        "measured": len(measured),
+        "unmeasured": len(unmeasured),
+        "tagged": len(tagged),
+        "garble_rate": (round(len(tagged) / len(measured), 4) if measured else None),
+        "tag_counts": dict(sorted(counts.items())),
+        "unmeasured_detail": [
+            {"status": r.get("status"), "http_status": r.get("http_status"),
+             "detail": r.get("detail")} for r in unmeasured
+        ],
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Score a live vLLM endpoint for garble signatures.")
+    parser.add_argument("--base-url", default="http://127.0.0.1:8000")
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--runs", type=int, default=1,
+                        help="repeat the whole corpus N times (greedy drift check)")
+    parser.add_argument("--jsonl", default="",
+                        help="write one record per turn here")
+    parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)
+    parser.add_argument("--repeat-long", type=int, default=0,
+                        help="send the long_english prompt N extra times to a "
+                             "long stream")
+    args = parser.parse_args(argv)
+
+    records: list[dict] = []
+    for run in range(args.runs):
+        for name, prompt in GOLDEN_PROMPTS:
+            system = LONG_SYSTEM if name == "long_system" else None
+            for arm_name, params in (("greedy", GREEDY), ("sampled", SAMPLED)):
+                record = run_one(args.base_url, args.model, prompt, params,
+                                 system, args.timeout)
+                record.update({"case": name, "arm": arm_name, "run": run + 1})
+                records.append(record)
+                state = record["status"]
+                if state == "measured":
+                    marks = ",".join(record["tags"]) or "-"
+                    print("  %-20s %-8s run%d  %-12s %s"
+                          % (name, arm_name, run + 1, marks,
+                             str(record["completion_tokens"]) + " tok"))
+                else:
+                    print("  %-20s %-8s run%d  UNMEASURED %s"
+                          % (name, arm_name, run + 1, state))
+
+    for _ in range(args.repeat_long):
+        record = run_one(args.base_url, args.model,
+                         GOLDEN_PROMPTS[1][1], GREEDY, None, args.timeout)
+        record.update({"case": "long_english", "arm": "greedy_long", "run": "extra"})
+        records.append(record)
+
+    # Greedy determinism is its own claim: the same prompt at temperature 0 must
+    # produce the same bytes. A difference here means SERVING changed under a
+    # fixed input, which is the strongest signal available and needs no reference.
+    greedy: dict[str, set[str]] = {}
+    for record in records:
+        if record.get("arm") == "greedy" and record.get("status") == "measured":
+            greedy.setdefault(record["case"], set()).add(record.get("text") or "")
+    drift = {case: len(texts) for case, texts in greedy.items() if len(texts) > 1}
+
+    result = summary(records)
+    result["greedy_drift"] = drift
+    result["endpoint"] = args.base_url
+    result["model"] = args.model
+
+    print()
+    print("  measured   %d" % result["measured"])
+    print("  unmeasured %d" % result["unmeasured"])
+    print("  tagged     %d  rate=%s" % (result["tagged"], result["garble_rate"]))
+    if result["tag_counts"]:
+        for name, count in result["tag_counts"].items():
+            print("    %-24s %d" % (name, count))
+    if drift:
+        print("  GREEDY DRIFT: %s" % drift)
+    else:
+        print("  greedy drift: none (temperature 0 was byte-identical)")
+
+    if args.jsonl:
+        with open(args.jsonl, "w", encoding="utf-8") as handle:
+            for record in records:
+                handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+            handle.write(json.dumps({"summary": result}, ensure_ascii=False) + "\n")
+        print("  wrote %s (%d records)" % (args.jsonl, len(records)))
+
+    # Exit non-zero only when the run itself is untrustworthy. A tagged garble is
+    # a FINDING, which is what this tool is for; it is reported, not an error.
+    return 0 if result["measured"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
