@@ -477,7 +477,8 @@ def main(argv: list[str] | None = None) -> int:
         # finding (nothing diverged) -- the question was never asked.
         print("  greedy drift: NOT COMPUTABLE -- %d of %d greedy case(s) had ONE "
               "trial; pass --runs 2 to compare bytes"
-              % (len(drift_unmeasurable), len(greedy_trials)))
+              % (len(drift_unmeasurable),
+                 len(drift_unmeasurable) + len(drift_compared)))
     else:
         print("  greedy drift: none (%d case(s) compared over >=2 trials each; "
               "temperature 0 was byte-identical)" % len(drift_compared))
