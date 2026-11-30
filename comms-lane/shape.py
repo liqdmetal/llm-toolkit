@@ -239,8 +239,9 @@ def name_installed(installed) -> str:
 #:
 #: What remains, ordered by what was actually measured on this fleet:
 #:   .124 qwen3.5:27b   -- the 3090's ollama. Answers, and it is CPU inference
-#:                         (size_vram 180 MB of 17.4 GB): correct but slow, so
-#:                         it is a LAST resort for shaping, not a first choice.
+#:                         (size_vram 180 MB of 17.4 GB): correct but SLOW.
+#:                         FIRST, and that is a POLICY rather than a latency
+#:                         ranking -- see THE ORDER IS A POLICY below.
 #:   127.0.0.1 0.5B     -- this desktop's own RTX 5080, fully GPU-resident
 #:                         (0.94 GB of 0.94 GB), shaped the same task in
 #:                         2,800 ms. ORDERED LAST ON PURPOSE: the owner reserves
@@ -251,6 +252,35 @@ def name_installed(installed) -> str:
 #:
 #: A ladder is not a crowd: exactly one pair is chosen per call, and an
 #: explicitly named model= or ollama= is NEVER displaced by it.
+#:
+#: THE ORDER IS A POLICY, AND HERE IS WHAT IT COSTS.
+#:
+#: MEASURED 2026-12-08 on one fixed shaping task -- 557-char compress-to-one-
+#: sentence, median of 3, every request carrying `think: False`:
+#:
+#:   http://203.0.113.11:11434  qwen3.5:27b   5.140 s  CPU inference
+#:   http://127.0.0.1:11434      qwen2.5:0.5b  0.111 s  GPU-resident
+#:
+#: So the ladder's first rung is about 46x the cost of its second, on every
+#: default shaping call. That is not an oversight to be tidied away later: the
+#: fast lane is the owner's card, reserved for their own work, and routing every
+#: shaping call onto it is their decision rather than a default this file takes.
+#: Reversing the tuple is therefore a ONE-LINE change that needs an explicit
+#: word, not a performance tweak a maintainer should feel free to make. Until
+#: that word arrives, the slow rung is first and the price above is the price.
+#:
+#: The numbers live in this comment, not in a module-level constant, on purpose:
+#: a measured dict that no code reads is the "computed but never printed" defect
+#: this repo keeps meeting, and a latency figure the library might consult is a
+#: routing decision in disguise.
+#:
+#: AND A CORRECTION I OWE THE NEXT READER. My first measurement of rung 1 came
+#: back with EMPTY `response` at a 64-token budget and I nearly filed it as a
+#: correctness defect. It was the harness: the request omitted `think: False`,
+#: so qwen3.5 spent the whole budget inside the hidden reasoning channel and
+#: `response` stayed "". With the flag this module actually sends, the lane
+#: answers correctly. An empty response from a think-capable model is evidence
+#: about your REQUEST before it is evidence about the lane.
 SHAPE_LADDER = (
     ("http://203.0.113.11:11434", "qwen3.5:27b"),
     ("http://127.0.0.1:11434", "qwen2.5:0.5b"),
