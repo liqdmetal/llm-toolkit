@@ -780,6 +780,9 @@ def shape_with_usage(task: str, system: str = DEFAULT_SYSTEM,
 #: stderr or None; a caller that gets an error must exit non-zero so rule 1
 #: falls back to the original prompt.
 _TAKES_VALUE = ("--system-file", "--model", "--ollama")
+#: Flags that take NO value. Kept apart from _TAKES_VALUE so a bare flag cannot
+#: be mistaken for an option whose value ran off the end of argv.
+_TAKES_NONE = ("--usage",)
 
 
 def _parse_cli(argv):
@@ -787,16 +790,24 @@ def _parse_cli(argv):
     system_path = None
     model = None
     ollama = None
+    want_usage = False
     i = 1
     while i < len(argv):
         arg = argv[i]
         if arg.startswith("-") and arg != "-":
+            if arg in _TAKES_NONE:
+                if arg == "--usage":
+                    want_usage = True
+                i += 1
+                continue
             if arg not in _TAKES_VALUE:
-                return None, None, None, None, (
-                    "unrecognised option %r; shape.py accepts %s and one task"
-                    % (arg, ", ".join(_TAKES_VALUE)))
+                return (None, None, None, None, False,
+                        "unrecognised option %r; shape.py accepts %s, %s and "
+                        "one task"
+                        % (arg, ", ".join(_TAKES_VALUE),
+                           ", ".join(_TAKES_NONE)))
             if i + 1 >= len(argv):
-                return None, None, None, None, (
+                return None, None, None, None, False, (
                     "option %r needs a value" % (arg,))
             value = argv[i + 1]
             if arg == "--system-file":
@@ -808,21 +819,21 @@ def _parse_cli(argv):
             i += 2
             continue
         if task is not None:
-            return None, None, None, None, (
+            return None, None, None, None, False, (
                 "more than one task given: %r and %r; quote a task containing "
                 "spaces" % (task, arg))
         task = arg
         i += 1
     if task is None:
-        return None, None, None, None, "no task given"
-    return task, system_path, model, ollama, None
+        return None, None, None, None, False, "no task given"
+    return task, system_path, model, ollama, want_usage, None
 
 
 if __name__ == "__main__":
-    task, _system_path, _model, _ollama, _err = _parse_cli(sys.argv)
+    task, _system_path, _model, _ollama, _want_usage, _err = _parse_cli(sys.argv)
     if _err is not None:
         print("usage: shape.py [--system-file FILE] [--model NAME] "
-              "[--ollama URL] <task>", file=sys.stderr)
+              "[--ollama URL] [--usage] <task>", file=sys.stderr)
         print(f"SHAPE_ARGS: {_err}", file=sys.stderr)
         sys.exit(2)
     system = DEFAULT_SYSTEM
@@ -865,5 +876,34 @@ if __name__ == "__main__":
               f"after spending {_spent_s}. "
               f"The caller must use its original prompt.", file=sys.stderr)
         sys.exit(1)
+    # WHAT THE REWRITE COST, ON REQUEST.
+    #
+    # `shape_with_usage` computes prompt_tokens, completion_tokens and
+    # expansion_x on every call, and this CLI read exactly one field off it
+    # (produced_text) and threw the rest away. So the only person who could see
+    # what shaping spends was one who imported the library, and an operator
+    # running `shape.py "<task>"` -- the documented command -- could not answer
+    # the question this stack exists to ask: does shaping this task save the
+    # frontier lane tokens, or cost it tokens?
+    #
+    # MEASURED 2026-11-30 against the 3090 ladder rung, DEFAULT_SYSTEM, three
+    # task shapes: 49 chars -> 471 (9.61x), 160 -> 537 (3.36x), 314 -> 749
+    # (2.39x). Shaping EXPANDED all three. That is not a reason to stop
+    # shaping -- it trades prompt tokens for completion tokens -- but it is a
+    # number the caller of a token-reduction lever must be able to see, and the
+    # CLI hid it.
+    #
+    # stderr, never stdout: the shaped prompt stays the ONLY thing on stdout, so
+    # every existing `shape.py <task> | ...` pipeline is byte-identical.
+    if _want_usage:
+        _parts = []
+        for _key in ("model", "prompt_tokens", "completion_tokens",
+                     "task_chars", "shaped_chars", "expansion_x"):
+            _value = usage.get(_key)
+            # An ABSENT field is not a zero. `expansion_x` cannot be computed
+            # for an empty task, and an unreported token count is unknown
+            # rather than 0, so both say UNREPORTED.
+            _parts.append(f"{_key}={'UNREPORTED' if _value is None else _value}")
+        print("SHAPE_COST: " + " ".join(_parts), file=sys.stderr)
     print(text)
 
