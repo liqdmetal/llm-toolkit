@@ -17,7 +17,7 @@ talks to any of them by changing a base URL.
 |---|---|---|---|---|---|
 | DESKTOP-V52NF2O | RTX 5080 | 16,303 MiB | vLLM 0.34.0, Qwen2.5-0.5B-Instruct **bf16** (argv `--dtype bfloat16`); ollama is **gone** (`:11434` → `000`) | `127.0.0.1:8000` | live, health 200 |
 | 203.0.113.10 (`.232`) | RTX 5090 | 32,607 MiB | vLLM 0.34.0, q40b-q3k GGUF Q3_K | `:8081` | live, **key-gated (401)** |
-| 203.0.113.11 (`.124`) | RTX 3090 | 24,576 MiB | `llama-server` + ollama; **vLLM ABSENT** (`import vllm` → `ModuleNotFoundError`, `:8082` not listening) | `:8090`, `:11434` | live, **no vLLM installed** |
+| 203.0.113.11 (`.124`) | RTX 3090 | 24,576 MiB | `llama-server` + ollama; **vLLM 0.34.0 now INSTALLED** in `/home/<user>/vllm-lab` (9.4 GB) but **not serving** — `:8082` not listening | `:8090`, `:11434` | live, **vLLM installed, not started** |
 | 203.0.113.12 (redbox) | — | — | — | — | **down, 100% packet loss** |
 
 There is no RTX 4060 on any reachable host. The original four-machine plan named
