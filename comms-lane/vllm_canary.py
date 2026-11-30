@@ -283,13 +283,51 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repeat-long", type=int, default=0,
                         help="send the long_english prompt N extra times to a "
                              "long stream")
+    parser.add_argument("--concurrency", type=int, default=1,
+                        help="send this many turns at once. MEASURED: greedy "
+                             "decode is batch-INVARIANT at concurrency 1 and "
+                             "DIVERGENT at 2 and above, so a sequential-only "
+                             "canary cannot see a fault that needs a batch. "
+                             "1 keeps the original sequential behaviour.")
     args = parser.parse_args(argv)
 
     records: list[dict] = []
     for run in range(args.runs):
+        jobs = []
         for name, prompt in GOLDEN_PROMPTS:
             system = LONG_SYSTEM if name == "long_system" else None
             for arm_name, params in (("greedy", GREEDY), ("sampled", SAMPLED)):
+                jobs.append((name, prompt, system, arm_name, params))
+
+        if args.concurrency > 1:
+            # A BATCHED ARM, because the property under test is batch-shaped.
+            # MEASURED 2026-11-29: greedy decode returned one distinct output at
+            # concurrency 1 and two at 2, 4, 8 and 16 -- near-ties flipped by a
+            # changed reduction order. A canary that only ever sends one request
+            # at a time tests the one configuration that never fails.
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=args.concurrency) as pool:
+                produced = list(pool.map(
+                    lambda job: run_one(args.base_url, args.model, job[1],
+                                        job[4], job[2], args.timeout),
+                    jobs))
+            for job, record in zip(jobs, produced):
+                name, _prompt, _system, arm_name, _params = job
+                record.update({"case": name, "arm": arm_name, "run": run + 1,
+                               "concurrency": args.concurrency})
+                records.append(record)
+                state = record["status"]
+                if state == "measured":
+                    marks = ",".join(record["tags"]) or "-"
+                    print("  %-20s %-8s c%-2d run%d  %-12s %s"
+                          % (name, arm_name, args.concurrency, run + 1, marks,
+                             str(record["completion_tokens"]) + " tok"))
+                else:
+                    print("  %-20s %-8s c%-2d run%d  UNMEASURED %s"
+                          % (name, arm_name, args.concurrency, run + 1, state))
+            continue
+
+        for name, prompt, system, arm_name, params in jobs:
                 record = run_one(args.base_url, args.model, prompt, params,
                                  system, args.timeout)
                 record.update({"case": name, "arm": arm_name, "run": run + 1})
