@@ -574,11 +574,26 @@ def run_benchmark(args):
             raise MetricsUnmeasured("no server metrics sample was captured during a request")
         running = [entry[2] for entry in usable]
         waiting = [entry[3] for entry in usable if entry[3] is not None]
-        # A peak is only meaningful inside one attribution scope: a process-wide
-        # reading and a model-scoped one cannot be aggregated together.
-        attributions = sorted({entry[5]["attribution"] for entry in usable})
-        if len(attributions) != 1:
-            raise MetricsUnmeasured("server metric scope changed during the benchmark: " + ", ".join(attributions))
+        # A peak is only meaningful inside one attribution scope. Per metric, the
+        # label state and series count must be identical in every sample: swapped
+        # or changing scopes would put incomparable readings under one peak, and a
+        # pair-level "mixed" label cannot detect a swap between the two metrics.
+        scopes = {}
+        for name, index in (("vllm:num_requests_running", 2), ("vllm:num_requests_waiting", 3)):
+            signatures = {(entry[5]["series"][name]["model_name_labeled"],
+                           tuple(entry[5]["series"][name]["models_seen"]),
+                           entry[5]["series"][name]["series_used"])
+                          for entry in usable if entry[index] is not None}
+            if len(signatures) > 1:
+                detail = ", ".join(
+                    "%s models=%s series=%d" % ("model-scoped" if signature[0] else "process-wide",
+                                                list(signature[1]), signature[2])
+                    for signature in sorted(signatures))
+                raise MetricsUnmeasured(f"server metric scope changed during the benchmark for {name}: {detail}")
+            scopes[name] = next(iter(signatures))[0] if signatures else None
+        present = [flag for flag in scopes.values() if flag is not None]
+        attribution = ("model-scoped" if all(present)
+                       else "process-wide" if not any(present) else "mixed")
         server_metrics = {
             "source": "vLLM Prometheus /metrics",
             "url": metrics_url,
@@ -586,7 +601,7 @@ def run_benchmark(args):
             "proves_this_batch_ran_concurrently": False,
             "metric_names": list(PROMETHEUS_GAUGES),
             "series": usable[-1][5]["series"],
-            "attribution": attributions[0],
+            "attribution": attribution,
             "may_include_other_clients": True,
             "sample_interval_seconds": args.interval,
             "sample_count": len(usable),

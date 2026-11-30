@@ -141,11 +141,12 @@ class _MetricsRig:
 
     def __init__(self, running=1, waiting=3, metrics_status=200,
                  label_metrics=("running", "waiting"), switch_after=None,
-                 first_running=None):
+                 first_running=None, swap_after=None, split_after=None):
         self.running, self.waiting = running, waiting
         self.metrics_status = metrics_status
         self.label_metrics = label_metrics
         self.switch_after, self.first_running = switch_after, first_running
+        self.swap_after, self.split_after = swap_after, split_after
         self.metrics_hits = self.requests = 0
         self.lock = threading.Lock()
         self.release = threading.Event()
@@ -165,18 +166,27 @@ class _MetricsRig:
                 with owner.lock:
                     owner.metrics_hits += 1
                     hit = owner.metrics_hits
-                labels = owner.label_metrics
-                running = owner.running
-                if owner.switch_after is not None and hit <= owner.switch_after:
-                    labels, running = (), owner.first_running
                 lines = ["# HELP vllm:num_requests_running gauge\n"]
-                for key, name in (("running", "vllm:num_requests_running"),
-                                  ("waiting", "vllm:num_requests_waiting")):
-                    value = running if key == "running" else getattr(owner, key)
-                    if key in labels:
-                        lines.append('%s{model_name="synthetic",engine="0"} %s\n' % (name, value))
-                    else:
-                        lines.append("%s %s\n" % (name, value))
+                if owner.swap_after is not None and hit <= owner.swap_after:
+                    lines.append("vllm:num_requests_running 100\n")
+                    lines.append('vllm:num_requests_waiting{model_name="synthetic",engine="0"} 3\n')
+                elif owner.swap_after is not None:
+                    lines.append('vllm:num_requests_running{model_name="synthetic",engine="0"} 1\n')
+                    lines.append("vllm:num_requests_waiting 3\n")
+                else:
+                    labels = owner.label_metrics
+                    running = owner.running
+                    if owner.switch_after is not None and hit <= owner.switch_after:
+                        labels, running = (), owner.first_running
+                    for key, name in (("running", "vllm:num_requests_running"),
+                                      ("waiting", "vllm:num_requests_waiting")):
+                        value = running if key == "running" else getattr(owner, key)
+                        if key in labels:
+                            lines.append('%s{model_name="synthetic",engine="0"} %s\n' % (name, value))
+                            if key == "running" and owner.split_after is not None and hit > owner.split_after:
+                                lines.append('%s{model_name="synthetic",engine="1"} 0\n' % name)
+                        else:
+                            lines.append("%s %s\n" % (name, value))
                 payload = "".join(lines).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/plain; version=0.0.4")
@@ -254,6 +264,24 @@ def test_metric_scope_change_mid_run_is_refused():
     with _MetricsRig(switch_after=2, first_running=100) as rig, \
          mock.patch.object(bench, "gpu_probe", return_value=_gpu(1)):
         with pytest.raises(bench.MetricsUnmeasured, match="scope changed.*model-scoped"):
+            bench.run_benchmark(_metrics_args(rig.url, rig.url + "/metrics"))
+
+
+def test_swapped_metric_scopes_are_refused():
+    """Both samples say 'mixed' while running and waiting swap scope: still refused."""
+    with _MetricsRig(swap_after=2) as rig, \
+         mock.patch.object(bench, "gpu_probe", return_value=_gpu(1)):
+        with pytest.raises(bench.MetricsUnmeasured,
+                           match="scope changed.*vllm:num_requests_running"):
+            bench.run_benchmark(_metrics_args(rig.url, rig.url + "/metrics"))
+
+
+def test_metric_series_count_change_is_refused():
+    """A second engine series appearing mid-batch changes what the peak covers."""
+    with _MetricsRig(split_after=2) as rig, \
+         mock.patch.object(bench, "gpu_probe", return_value=_gpu(1)):
+        with pytest.raises(bench.MetricsUnmeasured,
+                           match="scope changed.*series=2"):
             bench.run_benchmark(_metrics_args(rig.url, rig.url + "/metrics"))
 
 
