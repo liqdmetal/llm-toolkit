@@ -140,10 +140,12 @@ class _MetricsRig:
     """Inference endpoint that accepts 4 concurrent requests; /metrics reports 1 running."""
 
     def __init__(self, running=1, waiting=3, metrics_status=200,
-                 label_metrics=("running", "waiting")):
+                 label_metrics=("running", "waiting"), switch_after=None,
+                 first_running=None):
         self.running, self.waiting = running, waiting
         self.metrics_status = metrics_status
         self.label_metrics = label_metrics
+        self.switch_after, self.first_running = switch_after, first_running
         self.metrics_hits = self.requests = 0
         self.lock = threading.Lock()
         self.release = threading.Event()
@@ -157,19 +159,24 @@ class _MetricsRig:
                 pass
 
             def do_GET(self):
-                with owner.lock:
-                    owner.metrics_hits += 1
                 if owner.metrics_status != 200:
                     self.send_error(owner.metrics_status)
                     return
+                with owner.lock:
+                    owner.metrics_hits += 1
+                    hit = owner.metrics_hits
+                labels = owner.label_metrics
+                running = owner.running
+                if owner.switch_after is not None and hit <= owner.switch_after:
+                    labels, running = (), owner.first_running
                 lines = ["# HELP vllm:num_requests_running gauge\n"]
                 for key, name in (("running", "vllm:num_requests_running"),
                                   ("waiting", "vllm:num_requests_waiting")):
-                    if key in owner.label_metrics:
-                        lines.append('%s{model_name="synthetic",engine="0"} %s\n'
-                                     % (name, getattr(owner, key)))
+                    value = running if key == "running" else getattr(owner, key)
+                    if key in labels:
+                        lines.append('%s{model_name="synthetic",engine="0"} %s\n' % (name, value))
                     else:
-                        lines.append("%s %s\n" % (name, getattr(owner, key)))
+                        lines.append("%s %s\n" % (name, value))
                 payload = "".join(lines).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/plain; version=0.0.4")
@@ -239,6 +246,15 @@ def test_server_metrics_separate_client_overlap_from_server_concurrency():
     assert metrics["may_include_other_clients"] is True
     assert metrics["sample_count"] >= 1
     assert metrics["samples"][0]["seconds_into_batch"] >= 0
+    assert {sample["attribution"] for sample in metrics["samples"]} == {"model-scoped"}
+
+
+def test_metric_scope_change_mid_run_is_refused():
+    """A process-wide 100 followed by a model-scoped 1 must not become 100 model-scoped."""
+    with _MetricsRig(switch_after=2, first_running=100) as rig, \
+         mock.patch.object(bench, "gpu_probe", return_value=_gpu(1)):
+        with pytest.raises(bench.MetricsUnmeasured, match="scope changed.*model-scoped"):
+            bench.run_benchmark(_metrics_args(rig.url, rig.url + "/metrics"))
 
 
 def test_metrics_are_off_unless_requested():

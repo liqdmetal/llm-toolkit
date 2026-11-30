@@ -82,7 +82,10 @@ model was requested, and series for one model on several engines are summed
 with the series count recorded. The block also reports `attribution`:
 `model-scoped` when every gauge carries a matching model label, `process-wide`
 when none does, and `mixed` when the two gauges disagree, so a model-scoped
-running count is never silently compared with a global queue depth. Without the flag no metrics request is made. If no
+running count is never silently compared with a global queue depth. Scope must
+also hold for the whole batch: every sample records its own `attribution`, and
+a mid-run change between process-wide and model-scoped readings is refused with
+`MetricsUnmeasured` instead of aggregating incomparable samples into one peak. Without the flag no metrics request is made. If no
 sample lands inside a request, the run fails closed with `MetricsUnmeasured`
 (exit 5) and emits no throughput.
 Streaming usage is requested with `stream_options.include_usage`, as in the

@@ -574,6 +574,11 @@ def run_benchmark(args):
             raise MetricsUnmeasured("no server metrics sample was captured during a request")
         running = [entry[2] for entry in usable]
         waiting = [entry[3] for entry in usable if entry[3] is not None]
+        # A peak is only meaningful inside one attribution scope: a process-wide
+        # reading and a model-scoped one cannot be aggregated together.
+        attributions = sorted({entry[5]["attribution"] for entry in usable})
+        if len(attributions) != 1:
+            raise MetricsUnmeasured("server metric scope changed during the benchmark: " + ", ".join(attributions))
         server_metrics = {
             "source": "vLLM Prometheus /metrics",
             "url": metrics_url,
@@ -581,7 +586,7 @@ def run_benchmark(args):
             "proves_this_batch_ran_concurrently": False,
             "metric_names": list(PROMETHEUS_GAUGES),
             "series": usable[-1][5]["series"],
-            "attribution": usable[-1][5]["attribution"],
+            "attribution": attributions[0],
             "may_include_other_clients": True,
             "sample_interval_seconds": args.interval,
             "sample_count": len(usable),
@@ -592,7 +597,8 @@ def run_benchmark(args):
             "declared_client_concurrency": args.concurrency,
             "peak_requests_running_at_least_declared_client_concurrency": max(running) >= args.concurrency,
             "samples": [{"seconds_into_batch": round(entry[0] - start, 3),
-                         "requests_running": entry[2], "requests_waiting": entry[3]} for entry in usable],
+                         "requests_running": entry[2], "requests_waiting": entry[3],
+                         "attribution": entry[5]["attribution"]} for entry in usable],
         }
     residency = dict(measured[-1])
     residency["model"] = args.model
