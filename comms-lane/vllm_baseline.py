@@ -580,6 +580,11 @@ def run_benchmark(args):
         # pair-level "mixed" label cannot detect a swap between the two metrics.
         scopes = {}
         for name, index in (("vllm:num_requests_running", 2), ("vllm:num_requests_waiting", 3)):
+            present_samples = [entry for entry in usable if entry[index] is not None]
+            if 0 < len(present_samples) < len(usable):
+                raise MetricsUnmeasured(
+                    f"server metric presence changed during the benchmark for {name}: "
+                    f"present in {len(present_samples)} of {len(usable)} samples")
             signatures = {(entry[5]["series"][name]["model_name_labeled"],
                            tuple(entry[5]["series"][name]["models_seen"]),
                            entry[5]["series"][name]["series_used"])

@@ -86,7 +86,10 @@ running count is never silently compared with a global queue depth. Scope must
 also hold per metric for the whole batch: every sample records its own
 `attribution`, the label state, model names and series count of each metric are
 compared across samples, and any change is refused with `MetricsUnmeasured`
-instead of aggregating incomparable readings into one peak. Comparing the
+instead of aggregating incomparable readings into one peak. A gauge that is
+present in some samples and absent in others is refused too, because its peak
+would be paired with metadata from a sample that no longer carried it; a gauge
+absent from every sample is reported as `null` with zero series. Comparing the
 per-metric state matters because a pair-level label stays `mixed` when running
 and waiting simply swap scope between samples. Without the flag no metrics request is made. If no
 sample lands inside a request, the run fails closed with `MetricsUnmeasured`

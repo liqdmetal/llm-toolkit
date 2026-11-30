@@ -141,12 +141,14 @@ class _MetricsRig:
 
     def __init__(self, running=1, waiting=3, metrics_status=200,
                  label_metrics=("running", "waiting"), switch_after=None,
-                 first_running=None, swap_after=None, split_after=None):
+                 first_running=None, swap_after=None, split_after=None,
+                 include_waiting=True, omit_waiting_after=None):
         self.running, self.waiting = running, waiting
         self.metrics_status = metrics_status
         self.label_metrics = label_metrics
         self.switch_after, self.first_running = switch_after, first_running
         self.swap_after, self.split_after = swap_after, split_after
+        self.include_waiting, self.omit_waiting_after = include_waiting, omit_waiting_after
         self.metrics_hits = self.requests = 0
         self.lock = threading.Lock()
         self.release = threading.Event()
@@ -180,6 +182,10 @@ class _MetricsRig:
                         labels, running = (), owner.first_running
                     for key, name in (("running", "vllm:num_requests_running"),
                                       ("waiting", "vllm:num_requests_waiting")):
+                        if key == "waiting" and (not owner.include_waiting or
+                                                 (owner.omit_waiting_after is not None
+                                                  and hit > owner.omit_waiting_after)):
+                            continue
                         value = running if key == "running" else getattr(owner, key)
                         if key in labels:
                             lines.append('%s{model_name="synthetic",engine="0"} %s\n' % (name, value))
@@ -283,6 +289,26 @@ def test_metric_series_count_change_is_refused():
         with pytest.raises(bench.MetricsUnmeasured,
                            match="scope changed.*series=2"):
             bench.run_benchmark(_metrics_args(rig.url, rig.url + "/metrics"))
+
+
+def test_metric_presence_change_is_refused():
+    """A queue gauge that disappears leaves its earlier peak without metadata."""
+    with _MetricsRig(omit_waiting_after=2) as rig, \
+         mock.patch.object(bench, "gpu_probe", return_value=_gpu(1)):
+        with pytest.raises(bench.MetricsUnmeasured,
+                           match="presence changed.*vllm:num_requests_waiting"):
+            bench.run_benchmark(_metrics_args(rig.url, rig.url + "/metrics"))
+
+
+def test_waiting_gauge_absent_throughout_is_reported_as_null():
+    with _MetricsRig(include_waiting=False) as rig, \
+         mock.patch.object(bench, "gpu_probe", return_value=_gpu(1)):
+        receipt = bench.run_benchmark(_metrics_args(rig.url, rig.url + "/metrics"))
+    metrics = receipt["server_metrics"]
+    assert metrics["peak_requests_waiting_within_batch_window"] is None
+    assert metrics["series"]["vllm:num_requests_waiting"] == {
+        "series_used": 0, "model_name_labeled": False, "models_seen": []}
+    assert metrics["attribution"] == "model-scoped"
 
 
 def test_metrics_are_off_unless_requested():
