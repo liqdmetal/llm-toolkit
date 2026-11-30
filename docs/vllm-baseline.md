@@ -142,6 +142,7 @@ quantization, so retain those facts separately when comparing runs.
 |---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
 | Ollama 0.40.19 | RTX 5080 | qwen2.5:0.5b | Warm, provisional | 1 | 120 / 768 | 19.7 ms | 520.4 tok/s | 502.6 output tok/s | 0.936 / 0.936 GB | 3.063 GB | 131.59 W / 57 °C |
 | vLLM | RTX 5090 | q40b-q3k 40B | Not measured | — | — | — | — | — | — | — | — |
+| vLLM 0.34.0 turbo | RTX 5080 | qwen2.5-0.5b | Warm, streaming | 1 | 86 / 14-23 | 16.0 ms | 368.0 tok/s | 270.68 tok/s | 0.94 GB | 12,449 MiB | 95.4 W / 55 C |
 
 The Ollama row is a fresh run on 2026-11-29: `qwen2.5:0.5b` Q4_K_M,
 model digest `a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67`,
@@ -158,6 +159,25 @@ integrity checks. The three sequential recorded request durations total
 1.524299 seconds out of 1.5279285 seconds of batch wall time, about 99.76% at
 concurrency 1. This coverage is reconstructed from the receipt, not measured
 by the current overlap checker.
+
+The vLLM 5080 row is a fresh run on 2026-12-08 and is the first TTFT this document
+carries for a vLLM endpoint. It was produced by `read_stream()` in
+`comms-lane/vllm_baseline.py`, which sends `stream=true` and takes TTFT from the
+arrival timestamp of the FIRST content chunk — not from per-request wall clock, which
+cannot separate prefill from first decode. Eight sequential requests, 86 prompt
+tokens, temperature 0, 120 max_tokens, a unique nonce per run so no prefix cache
+could shorten the prefill. TTFT median 16.0 ms (min 15.0, max 47.0); decode median
+368.0 tok/s; peak power 95.4 W, 55 C, 12,449 MiB during the run. The 270.68 tok/s
+batch figure in that cell is the earlier barrier-released concurrency-1 arm and is
+kept for comparability, not re-measured here. Receipt:
+[`vllm-5080-qwen2.5-0.5b-ttft-2026-12-08.json`](baselines/vllm-5080-qwen2.5-0.5b-ttft-2026-12-08.json).
+
+COLD START IS A SEPARATE, LARGE EFFECT AND MUST NOT BE POOLED WITH WARM RUNS.
+Measured on the same endpoint while producing this row: the first request after an
+idle period returned 13 tokens in 1.230 s (11 tok/s) against a warm median of
+195 tok/s — an order of magnitude. A comparison that does not discard or separately
+report the first call will report the wrong engine as faster. Both medians are in the
+receipt and the warm one excludes run 1.
 
 No inference load was authorized for the production 5090 vLLM endpoint, so
 its TTFT, prompt and output token counts, decode rate, batch throughput,
