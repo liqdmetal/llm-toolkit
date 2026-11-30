@@ -60,6 +60,25 @@ GREEDY = {"temperature": 0.0, "top_p": 1.0, "max_tokens": 96}
 SAMPLED = {"temperature": 0.7, "top_p": 0.8, "top_k": 20,
            "repetition_penalty": 1.1, "max_tokens": 96}
 
+#: Per-case token budgets. A class whose whole purpose is to reach a LONG decode
+#: cannot be measured under the 96-token default: the failure this lab actually
+#: suffered was an overlong generation with a coherent HEAD and a degraded TAIL,
+#: and at 96 tokens that arm never gets far enough to have a tail worth scoring.
+LONG_FORM_BUDGET = {"overlong": 700}
+
+
+def budget_for(case, params):
+    """The params for one case, with its own max_tokens when it needs one.
+
+    Returns a COPY so the module-level GREEDY/SAMPLED dicts are never mutated --
+    an override that leaked into the shared dict would silently give every later
+    case the long budget too.
+    """
+    limit = LONG_FORM_BUDGET.get(case)
+    if limit is None:
+        return params
+    return dict(params, max_tokens=limit)
+
 #: The prompt corpus. Five classes, chosen because each one exercises a different
 #: part of the pipeline the user's reports actually traverse: the tokenizer, the
 #: chat template, the detokenizer, the KV cache across a long prefix, and
@@ -76,6 +95,14 @@ GOLDEN_PROMPTS = (
     ("template_sensitive", "Output only this JSON and nothing else: "
                            '{"status": "ok", "count": 3}'),
     ("long_system", "Summarise the final line of the rules."),
+    # THE SHAPE THAT ACTUALLY FAILED. The one real q38 garble was an OVERLONG
+    # decode: a coherent head then vocabulary collapse, pseudo-words and mid-word
+    # script switching in the TAIL. Every other class here caps at 96 tokens, so
+    # no arm could reach the part of a generation where that happens. This prompt
+    # asks for a long enumerated answer on purpose.
+    ("overlong", "List and explain, in detail, ten distinct reasons a "
+                 "distributed system might lose a message. Number each and "
+                 "write three sentences per reason."),
 )
 
 LONG_SYSTEM = (
@@ -297,7 +324,8 @@ def main(argv: list[str] | None = None) -> int:
         for name, prompt in GOLDEN_PROMPTS:
             system = LONG_SYSTEM if name == "long_system" else None
             for arm_name, params in (("greedy", GREEDY), ("sampled", SAMPLED)):
-                jobs.append((name, prompt, system, arm_name, params))
+                jobs.append((name, prompt, system, arm_name,
+                             budget_for(name, params)))
 
         if args.concurrency > 1:
             # A BATCHED ARM, because the property under test is batch-shaped.
