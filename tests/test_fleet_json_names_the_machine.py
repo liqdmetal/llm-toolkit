@@ -82,7 +82,7 @@ import fleet_probe  # noqa: E402
 # comparison against HEAD stops being a negative control the moment the fix is
 # committed, because HEAD then moves onto the fixed tree and the arm can only
 # fail by ABSENCE (a missing attribute), which is not a measurement.
-PREFIX_BLOB = "ef3b2a05f9173dbfe2c785f7da622294512e9704"
+PREFIX_BLOB = "60342507397a06d25973bf70c1d4344ab2557cae"
 
 
 def _row(lane, url, *, resident=None, model_count=0, serving=False,

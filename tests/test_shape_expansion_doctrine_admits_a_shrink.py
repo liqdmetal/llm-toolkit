@@ -65,7 +65,7 @@ import shape  # noqa: E402
 
 #: comms-lane/shape.py at b2c76e1, before this correction. A literal blob, so
 #: `HEAD:` cannot silently start meaning "the fixed file" once this commits.
-PRE_FIX_BLOB = "2bf496204de17d281c52e910e150e661bbfc6370"
+PRE_FIX_BLOB = "c227909d5f893b82a169612739dc788be888f661"
 
 #: A ratio below 1.0 written with an explicit "x", as the corrected paragraph
 #: states its shrink row ("640 -> 341   0.53x").

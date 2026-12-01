@@ -71,7 +71,7 @@ PREFIX_FILE = "comms-lane/fleet_probe.py"
 #: The last commit BEFORE this fix, pinned by sha and never read as HEAD:
 #: committing the fix moves HEAD onto the fixed tree, which would leave the
 #: control nothing to fail on and turn it red for the wrong reason.
-PREFIX_SHA = "c2d0af2208613b63420a7557b3294426f8f44a48"
+PREFIX_SHA = "2545ee8711943e5516c0fae927973dc439fef0c9"
 
 PARKED = [{"slot": 3, "id_task": 158, "prompt_tokens": 19, "processed": 0}]
 

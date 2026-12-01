@@ -49,7 +49,7 @@ import nous_ab  # noqa: E402
 import shape  # noqa: E402
 
 # Literal, pinned, pre-fix. Not "HEAD:comms-lane/nous_ab.py".
-PREFIX_SHA = "a6641f1b2ec854cc9431ef39d90008c06154869c"
+PREFIX_SHA = "6692d3d91fc18982bf6064416c4647d18fd1ab93"
 
 
 class _Resp:

@@ -71,7 +71,7 @@ import fleet_probe  # noqa: E402
 
 # The commit this file's negative control is pinned against. FULL sha, never
 # HEAD. Re-pin to the commit before this one if the arm goes red.
-PREFIX_SHA = "237e5d2e8a833bc2a14cb1d63dfd3155d40a4e54"
+PREFIX_SHA = "af387a3988666f05d93b0d9bea55ca95ee6692b1"
 
 # The three lanes measured SERVING with no row for them before this change.
 UNDOCUMENTED_BEFORE_MODELS = ("q38", "3090-inkling", "3090-defiant")

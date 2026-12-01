@@ -81,7 +81,7 @@ PREFIX_FILE = "comms-lane/fleet_probe.py"
 #: committing this fix moves HEAD onto the fixed tree and leaves every control
 #: below nothing to fail on, which turns them red for the wrong reason. That
 #: exact mistake was mine in roster ``237e5d2`` and it is why this is pinned.
-PREFIX_SHA = "297081ae3fa4d6bb9aec545336bf473307278453"
+PREFIX_SHA = "6242f57b09bf6978b2d0143a403f36b9b76545a1"
 
 
 # ---------------------------------------------------------------------------

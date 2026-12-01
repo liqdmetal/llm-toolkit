@@ -59,7 +59,7 @@ import fleet_probe  # noqa: E402
 # introduced by c580c80, the commit that added those three rows while leaving
 # the two ollama rows saying "idle". A negative control pinned to the wrong
 # pre-fix commit passes for the worst reason: the defect is absent.
-PREFIX_SHA = "c580c80c3e1f06a9199c8eb470dc02a27ea2f04b"
+PREFIX_SHA = "c7335a5e017476429b94e955df09996f2894f251"
 
 # The lanes whose row claimed idle capacity while their host served a model.
 MISLEADING_BEFORE_PORTS = ("203.0.113.10:11434", "203.0.113.11:11434")

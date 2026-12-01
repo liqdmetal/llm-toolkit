@@ -69,7 +69,7 @@ SHAPE_PATH = ROOT / "comms-lane" / "shape.py"
 
 #: comms-lane/shape.py at 0906e53, before this fix. A LITERAL blob: `HEAD:`
 #: becomes the fix the moment this is committed.
-PRE_FIX_BLOB = "7adc4afa79b0782c619438589c3ead6d860ff346"
+PRE_FIX_BLOB = "5b6d7be88ad0dd9d0755012ee4241ca25f281cda"
 
 USAGE = "usage: shape.py"
 

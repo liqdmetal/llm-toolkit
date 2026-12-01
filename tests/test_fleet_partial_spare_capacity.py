@@ -60,7 +60,7 @@ PREFIX_FILE = "comms-lane/fleet_probe.py"
 # nothing to fail on and turns it red for the wrong reason. That happened here --
 # suite red at e9fafb5 with ``the pre-fix tree already named partial capacity``,
 # which was HEAD talking about the commit that fixed it.
-PREFIX_SHA = "40c742438ac52d3dba17ea1d23e80b3cf7982337"
+PREFIX_SHA = "4b80c4b98f0ce6a3aea45f81d22eaee260c798d4"
 
 
 # --------------------------------------------------------------------------

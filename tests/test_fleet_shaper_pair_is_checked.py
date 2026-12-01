@@ -50,7 +50,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 MODULE_PATH = REPO_ROOT / "comms-lane" / "fleet_probe.py"
 
 # HEAD's blob. A BLOB id -> `cat-file blob`.
-PRE_FIX_BLOB = "b6e2ce823c7ed1752d053e20995f452e27b033c3"
+PRE_FIX_BLOB = "f5dc99bf4c98049a9d80943e206a7a61664459da"
 
 SHAPER_HOST = "http://203.0.113.11:11434"
 SHAPER_MODEL = "defiant9b-abliterated:256k"

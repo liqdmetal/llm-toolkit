@@ -63,7 +63,7 @@ REPO = Path(__file__).resolve().parents[1]  # the repo root, not C:/REPOS
 import shape  # noqa: E402  (path set above)
 
 # The committed (pre-fix) blob of comms-lane/shape.py.
-PRE_FIX_SHAPE = '36ab61e050bbee2b15db22fbb8f4aaadc982cc84'
+PRE_FIX_SHAPE = '2f1dc928168111d902c4dd16914a3ba51b57621f'
 
 WANTED = 'defiant9b-abliterated:256k'
 

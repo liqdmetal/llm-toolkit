@@ -72,7 +72,7 @@ import shape  # noqa: E402
 
 #: `comms-lane/shape.py` at 095b87d, before the ladder. A LITERAL blob, never
 #: `HEAD:` -- `HEAD:` becomes the fix the moment this is committed.
-PRE_FIX_SHAPE = "c3549184cea775e98c7cc6bb6c08afba23e7d2d8"
+PRE_FIX_SHAPE = "116cc6f0940b72c3272ef5de689c14304b921182"
 
 #: The fleet as measured this run. Deliberately includes the 5090 ollama host
 #: LISTING NOTHING, because that is the state the owner put it in.

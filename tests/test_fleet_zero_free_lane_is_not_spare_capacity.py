@@ -64,7 +64,7 @@ PREFIX_FILE = "comms-lane/fleet_probe.py"
 #: fix moves HEAD onto the fixed tree, which would leave the control nothing to
 #: fail on. `git cat-file -t` answers "blob" for this id, so the loader uses
 #: `cat-file blob`; appending ":<path>" to a blob id dies "bad object".
-PREFIX_BLOB = "fb82487c6587eb16466b754e82bdee2b2f295d1c"
+PREFIX_BLOB = "2f5c8d2ac028aeea4b3ee09bd6bfe3b80e60ed01"
 
 #: The live shape: four slots holding tasks with their busy flags clear.
 FOUR_PARKED = [

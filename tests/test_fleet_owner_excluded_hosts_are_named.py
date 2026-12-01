@@ -80,7 +80,7 @@ LANE_DIR = REPO_ROOT / "comms-lane"
 MODULE_PATH = LANE_DIR / "fleet_probe.py"
 
 #: comms-lane/fleet_probe.py as it stood at 5425578, before this fix.
-PRE_FIX_BLOB = "e7d0b4510a5b6ef51fccd066bd4003f5b830882d"
+PRE_FIX_BLOB = "69fa809e5f21a4625ce084c871168c26db870be8"
 
 PRODUCTION_URL = "http://203.0.113.10:8081"
 STOPPED_OLLAMA_URL = "http://203.0.113.10:11434"

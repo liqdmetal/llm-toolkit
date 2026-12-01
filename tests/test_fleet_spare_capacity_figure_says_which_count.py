@@ -68,7 +68,7 @@ PREFIX_FILE = "comms-lane/fleet_probe.py"
 #: The blob BEFORE this fix, pinned by sha and never read as HEAD: committing
 #: the fix moves HEAD onto the fixed tree, which would leave the control
 #: nothing to fail on and turn it red for the wrong reason.
-PREFIX_SHA = "e494549200026a45643f49118edd0ad9e0639925"
+PREFIX_SHA = "832e1d4806322c563bfb16b9dd5f9ffcc5551e75"
 
 PARKED_ONE = [{"slot": 3, "id_task": 158, "prompt_tokens": 19, "processed": 0}]
 PARKED_ALL = [{"slot": i, "id_task": 100 + i, "prompt_tokens": 19,

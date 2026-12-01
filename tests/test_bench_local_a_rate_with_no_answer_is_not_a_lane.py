@@ -84,7 +84,7 @@ assert Path(bench_local.__file__).resolve() == (ROOT / 'comms-lane' / 'bench_loc
 #: comms-lane/bench_local.py at 189786d, the commit before this fix. A literal
 #: blob id, never HEAD: -- a pre-fix pin loaded from HEAD: becomes the fix the
 #: moment this commit lands.
-PREFIX_SHA = '89596b7251f031550cd211a2be0aba79f9c092cb'
+PREFIX_SHA = '0fccac654bcd6ed0f68b8ae7cb4b532054cf9eac'
 
 #: The read that made an empty answer indistinguishable from a real one.
 PREFIX_SENTINEL = 'dec_n = usage.get("completion_tokens")'

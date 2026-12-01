@@ -63,7 +63,7 @@ ROUTING = ROOT / "comms-lane" / "ROUTING.md"
 # The commit this file's negative control is pinned against: FULL sha, never
 # HEAD (committing the fix moves HEAD onto the fixed tree and the arm could
 # then only pass). This is the last commit before this fix.
-PREFIX_SHA = "da16622fed2b3ba7de108cbb822ac74ae35ecef6"
+PREFIX_SHA = "2a549778cc136e2acf3a67a25e4f04d8ee0c26a8"
 
 # The bare count measured in the pre-fix table, and what the live probe said.
 PREFIX_BARE_COUNT = "409"

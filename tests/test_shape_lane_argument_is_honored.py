@@ -79,7 +79,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 # `comms-lane/shape.py` as it stood at cb0a996, before model/ollama were honored.
 # A LITERAL blob, never `HEAD:` -- `HEAD:` becomes the fix the moment this is
 # committed, and a control reading the fixed tree bounds nothing.
-PRE_FIX_SHAPE = "8ae6a93bb32887348b15a8786e39ec124bf2868d"
+PRE_FIX_SHAPE = "f0387ce47bf7854cb2ef5477654e4f02722edc26"
 
 #: Text the fix introduces. Used to prove the pinned blob really is pre-fix.
 SENTINEL = "where = ollama or OLLAMA"

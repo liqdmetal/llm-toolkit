@@ -66,7 +66,7 @@ import shape  # noqa: E402
 # The blob of comms-lane/nous_ab.py BEFORE this fix. A literal sha, never HEAD:
 # HEAD moves past the fix the moment it is committed, so a `HEAD:` pin would
 # quietly start measuring the fixed tree.
-PREFIX_SHA = "b9759c2b939109b8cbbc3fb0b136a72754676bed"
+PREFIX_SHA = "fd156ca83fa039b2ad0119afd163a7d5625792d9"
 PREFIX_FILE = "comms-lane/nous_ab.py"
 
 # The three states the shaper can report, as `shape_with_usage()` builds them.

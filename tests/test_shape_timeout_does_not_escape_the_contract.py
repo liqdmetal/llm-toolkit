@@ -76,7 +76,7 @@ import shape  # noqa: E402
 
 #: comms-lane/shape.py at 5c30a96, before this fix. A LITERAL blob: `HEAD:` would
 #: start meaning the fixed file the moment this commits.
-PRE_FIX_BLOB = "7404e96a5d7032c9e2a542f8fbb15a0e74749634"
+PRE_FIX_BLOB = "7f2f86531efcefbe4485e756534caa91405b31a1"
 
 #: How long the stub sleeps before answering. Comfortably past the 1 s timeout
 #: these arms pass, and short enough that a broken run still ends.
