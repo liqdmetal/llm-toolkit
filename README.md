@@ -68,4 +68,4 @@ committed. `docs/auth-wiring.md` lists the sources.
 
 ## License
 
-MIT.
+MIT. See `LICENSE`.
