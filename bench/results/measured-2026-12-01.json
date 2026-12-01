@@ -1,0 +1,78 @@
+{
+  "when": "2026-12-01",
+  "note": "Measured on one RTX 5090 (32 GB, sm_120) with vLLM 0.34 serving the 40B Qwen3.8 GGUF through the q3-split32 plugin. Raw per-position dumps stay out of git (10-11 MB each, bench/results/*.jsonl.gz); this file is the reviewable summary.",
+  "engine": {
+    "server": "vLLM 0.34.0",
+    "kv_cache_dtype": "nvfp4",
+    "attention_backend": "FLASHINFER",
+    "gdn_prefill_backend": "triton",
+    "gpu_memory_utilization": 0.95
+  },
+  "lane_40b_iq4xs": {
+    "weights": "q40b-iq4xs-mtp.gguf",
+    "weights_bytes": 21985862592,
+    "bits_per_weight": 4.451,
+    "max_model_len": 180224,
+    "kv_pool_tokens": 183006,
+    "vram_at_full_window_mib": 31367,
+    "screen_corpus_v2": {
+      "corpus": "bench/corpus/corpus-v2.jsonl (51 segments, 264,348 chars)",
+      "scored_positions": 74957,
+      "mean_nll": 1.52375,
+      "ppl": 4.5894
+    },
+    "needle_at_depth": {
+      "prompt_tokens": 151475,
+      "found": 5,
+      "ordered": true
+    },
+    "garble_canary": {
+      "tokens": 8800,
+      "seeds": 5,
+      "foreign_script_outputs": 0
+    },
+    "throughput": {
+      "decode_tok_s_concurrency_1": 43.6,
+      "decode_tok_s_concurrency_8_aggregate": 68.4,
+      "decode_tok_s_per_request_concurrency_8": 8.5,
+      "prefill_prompt_tok_s": 1922,
+      "prefill_45439_tokens_seconds": 23.65
+    }
+  },
+  "quant_ab_same_engine_corpus_v1": {
+    "corpus": "bench/corpus/corpus-v1.jsonl (29 segments, 54,300 chars)",
+    "scored_positions": 14900,
+    "iq4xs_vs_q3k": {
+      "ppl_ref": 5.34,
+      "ppl_cand": 5.789,
+      "ppl_delta_pct": 8.41,
+      "top1_agreement": 0.8544,
+      "top1_wilson95": [0.8486, 0.86],
+      "kl_ref_to_cand": 0.406,
+      "jsd": 0.0271
+    },
+    "kv_fp8_vs_nvfp4": {
+      "ppl_ref": 5.7824,
+      "ppl_cand": 5.789,
+      "ppl_delta_pct": 0.11,
+      "top1_agreement": 0.9687,
+      "top1_wilson95": [0.9658, 0.9714],
+      "kl_ref_to_cand": 0.05627,
+      "jsd": 0.00268
+    }
+  },
+  "llamacpp_ppl_same_text": {
+    "engine": "llama-perplexity, -c 2048 --chunks 6, q8_0 KV",
+    "note": "Not comparable to the vLLM screen above: different engine, different chunking.",
+    "27b_q4_k_m": 3.5424,
+    "40b_q3_k": 3.4226,
+    "40b_iq4_xs": 3.209
+  },
+  "window_cost_of_next_quant_up": {
+    "basis_bytes_per_token": 29593,
+    "iq4xs": {"gib": 20.48, "pool": 183006, "measured": true},
+    "q4_k_s": {"gib": 21.16, "pool": 158000, "measured": false},
+    "q4_k_m": {"gib": 22.54, "pool": 108000, "measured": false,
+               "why_rejected": "41% less window than IQ4_XS; below the 118,670-token live chat it must serve"}
+  }
+}

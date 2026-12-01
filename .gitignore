@@ -7,3 +7,4 @@ smoke.log
 # Local-only
 __pycache__/
 *.pyc
+bench/results/*.jsonl.gz
