@@ -1,5 +1,14 @@
 # Comms-lane routing policy — llm-toolkit
 
+> **Superseded 2026-12-01.** Both serving lanes are vLLM now: the 5090 and the
+> 3090, each at a 262,144 window, reached through `docs/lab-map.md`. The Ollama
+> daemons and the llama.cpp servers this file measures are retired, and the
+> shaping ladder's Ollama rungs no longer answer. Everything below is a
+> measurement record of that earlier fleet, kept because the method and the
+> mistakes it documents are still worth reading. Do not route work from the
+> roster tables.
+
+
 Pipeline: user/ops prompt -> `shape.py` (the shaping ladder in `shape.py`'s
 `SHAPE_LADDER`: rung 1 `qwen3.5:27b` on the 3090 at 203.0.113.11:11434 — the
 same local box the Rosetta review finisher uses — then rung 2 the desktop's
