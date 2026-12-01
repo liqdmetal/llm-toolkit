@@ -48,7 +48,7 @@ def main():
     ap.add_argument("--api-key-file")
     ap.add_argument("--target-tokens", type=int, default=240000)
     ap.add_argument("--depth", type=float, default=0.1)
-    ap.add_argument("--max-tokens", type=int, default=60)
+    ap.add_argument("--max-tokens", type=int, default=700)  # a thinking model spends tokens before it answers
     ap.add_argument("--timeout", type=int, default=3600)
     args = ap.parse_args()
 
@@ -74,11 +74,16 @@ def main():
     dt = time.time() - t0
 
     usage = resp.get("usage", {})
-    answer = (resp["choices"][0]["message"].get("content") or "").strip()
+    msg = resp["choices"][0]["message"]
+    think = msg.get("reasoning") or msg.get("reasoning_content") or ""
+    answer = (msg.get("content") or "").strip()
     ptok = usage.get("prompt_tokens", 0)
     print(f"prompt {ptok:,} tokens | {dt:.1f}s | prefill {(ptok / dt) if dt else 0:.0f} tok/s")
     print(f"planted {fact}")
     print(f"answer  {answer[:120]!r}")
+    if not answer and think:
+        print(f"INCONCLUSIVE: {len(think)} chars of reasoning and no answer; raise --max-tokens")
+        return 3
     if code in answer or fact in answer:
         print("FOUND")
         return 0
