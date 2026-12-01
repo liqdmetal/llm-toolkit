@@ -21,7 +21,7 @@ Both are the same 27B hybrid, at 262,144, on consumer cards.
 
 | | W4A16 safetensors | Q6_K GGUF |
 |---|---|---|
-| weights | 14.5 GB, compressed-tensors `pack-quantized` | 21 GB |
+| weights | 15 GB, compressed-tensors `pack-quantized` | 21 GB |
 | card | 24 GB | 32 GB |
 | KV dtype | `int4_per_token_head` | `nvfp4` |
 | KV pool | **279,240 tokens** | **335,544 tokens** (1.28x) |

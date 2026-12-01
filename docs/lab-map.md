@@ -19,7 +19,7 @@ The 5080 does not serve a model. Its card belongs to the operator and to games.
 | | 5090 | 3090 |
 |---|---|---|
 | engine | vLLM 0.34 | vLLM 0.34 |
-| weights | 27B Q6_K GGUF, 21 GB | 27B W4A16 safetensors, 14.5 GB |
+| weights | 27B Q6_K GGUF, 21 GB | 27B W4A16 safetensors, 15 GB |
 | window | 262,144 | 262,144 |
 | KV dtype | nvfp4 | int4_per_token_head |
 | KV pool | 335,544 tokens | 279,240 tokens |
