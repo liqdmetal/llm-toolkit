@@ -296,6 +296,21 @@ SHAPE_NOT_LANES = {
         "production 40B vLLM (q40b-q3k, 65k ctx); the owner requires "
         "coordination before any interruption or added load, and it speaks the "
         "OpenAI API rather than /api/generate",
+    # MEASURED 2026-12-01: the 5080's vLLM was cleared by the owner's own
+    # instruction -- "Well clear off the 5080 for testing and don't let vllm
+    # auto come back" -- so the card could be used for miner decompile and
+    # benching. `chmod -x /root/start-arm.sh` was applied in Ubuntu-24.04, so
+    # nothing restarts it.
+    #
+    # WITHOUT THIS ENTRY a stopped-on-purpose endpoint and a crashed daemon
+    # produce the identical row, which is the class this file keeps removing.
+    # The next run of the fleet probe would read :8000 -> 000 and report it as
+    # a fault, then either dispatch elsewhere or send an operator to restart a
+    # server the owner deliberately killed mid-bench.
+    "http://127.0.0.1:8000":
+        "the 5080's vLLM is STOPPED BY THE OWNER so the card can serve miner "
+        "benchmarks and decompile work; vLLM must not be auto-restarted, and "
+        "no lane may dispatch onto it until the owner says the card is free",
 }
 
 

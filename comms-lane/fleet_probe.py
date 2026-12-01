@@ -318,6 +318,51 @@ def key_for(label):
     return None, None
 
 
+def owner_excluded_hosts_no_row_can_report(lanes=None):
+    """Owner-excluded hosts that NO roster row can ever report on.
+
+    `not_lane_reason()` is called with a roster row's own `base_url`, so an
+    entry in `SHAPE_NOT_LANES` that matches no row is read by no code path at
+    all: the fact is stored and nothing consults it. MEASURED 2026-12-09
+    against this module's own roster and table --
+
+        LANES urls                        6 rows
+        SHAPE_NOT_LANES keys              3
+        keys matching NO roster row       ['http://127.0.0.1:8000']
+
+    That one is the 5080's vLLM, which the owner stopped on purpose so the
+    card could serve miner benching: "clear off the 5080 for testing and don't
+    let vllm auto come back". It is deliberately NOT in LANES, because the
+    probe never dials a host the owner has taken out of service. With no
+    consumer the outcome is the class this file keeps removing: a
+    stopped-on-purpose endpoint and a crashed daemon are indistinguishable from
+    outside, so a later run reading :8000 -> 000 would report the owner's own
+    instruction as a fault, and an operator would be sent to restart a server
+    that was killed on purpose mid-bench.
+
+    Naming them is the whole point. An exclusion nobody prints is
+    indistinguishable from an exclusion nobody recorded, and the table's own
+    docstring records reasons precisely so a router can read them.
+
+    Returns ``[(host, reason), ...]`` sorted by host; ``[]`` when every entry
+    is reachable through some row. An UNREADABLE table returns ``None``, not
+    ``[]``: the question was not answered, and reporting "no unreportable
+    exclusions" would be the fabricated-clean direction. Same convention as
+    ``not_lane_reason`` above, which returns None for the same reason.
+    """
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import shape as _shape
+    except Exception:                                        # noqa: BLE001
+        return None
+    table = getattr(_shape, "SHAPE_NOT_LANES", None) or {}
+    roster = {(row[1] or "").rstrip("/") for row in (lanes or LANES)}
+    out = [(host, str(reason)) for host, reason in table.items()
+           if (host or "").rstrip("/") not in roster]
+    out.sort()
+    return out
+
+
 def url_env_name(label):
     """The environment variable that may override this lane's address."""
     slug = "".join(c if c.isalnum() else "_" for c in label).upper()
@@ -1161,6 +1206,27 @@ def main(argv):
                   % (width, r["lane"], r["resident_error"]))
     up = sum(1 for r in rows if r["reachable"])
     print("[%d/%d] lanes reachable" % (up, len(rows)))
+    # AN EXCLUSION NOBODY PRINTS IS INDISTINGUISHABLE FROM ONE NOBODY RECORDED.
+    # `not_lane_reason()` takes a roster row's own base_url, so a table entry
+    # matching no row is read by no code path: stored and never consulted.
+    # MEASURED 2026-12-09, the table held exactly one such key -- the 5080's
+    # vLLM, stopped on the owner's instruction so the card could serve miner
+    # benching. Printing it is not decoration: it is the difference between
+    # "the owner took this endpoint out of service" and "something died", which
+    # have opposite remedies, and the report had no way to say the first.
+    unseen = owner_excluded_hosts_no_row_can_report()
+    if unseen is None:
+        # The table could not be read, so the QUESTION was not answered. An
+        # empty list here would read as "no exclusions outside the roster",
+        # which is the fabricated-clean direction this module keeps refusing.
+        print("[!] owner-excluded host(s) could not be checked -- shape.py "
+              "unreadable, so no exclusion outside the roster is claimed")
+    elif unseen:
+        print("[%d] owner-excluded host(s) OUTSIDE the roster -- not dialled, "
+              "so no row above can report them: %s"
+              % (len(unseen), ", ".join(host for host, _ in unseen)))
+        for host, reason in unseen:
+            print("  %-*s       %s" % (width, host, reason))
     # A lane whose configured address is a documentation placeholder was never
     # dialled against the real machine, so it must not be counted among lanes
     # that were measured and found down. `.get` on purpose: a caller that builds
