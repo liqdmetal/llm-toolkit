@@ -115,6 +115,23 @@ TIMEOUT = 6.0
 LANE_KEY_ENV = "FLEET_LANE_API_KEY"          # fallback for every lane
 LANE_KEY_ENV_PREFIX = "FLEET_LANE_API_KEY_"   # per-lane override
 
+# The ADDRESS knob. The roster above has to carry redacted addresses because
+# this file is published, and `placeholder_address_reason` makes that redaction
+# VISIBLE -- but it does not make the lane ROUTABLE: there was no way to point a
+# lane at the machine it actually lives on without editing a published file, so
+# every run of this probe against the real fleet reported three local machines
+# as DOWN (or, after the placeholder fix, as NOT MEASURED). Not measured and
+# down are different, but both are useless to a router.
+#
+# Same shape as the key knob on purpose: per-lane first, and the value is never
+# written into a row (`url` carries the address that was actually dialled, and
+# `address_source` records WHICH variable supplied it, never anything else).
+# An override that is not a usable http(s) URL is REFUSED with a named cause
+# rather than silently ignored, because a router that thinks it re-pointed a
+# lane and did not is in the same expensive trap as one that thinks a dead lane
+# is idle.
+LANE_URL_ENV_PREFIX = "FLEET_LANE_URL_"       # per-lane address override
+
 
 # Why a `/slots` read failed, as distinct CAUSES. The report named one cause
 # for all of them and it was the wrong one in most arms. MEASURED 2026-12-03 by
@@ -299,6 +316,41 @@ def key_for(label):
         if val and val.strip():
             return val.strip(), name
     return None, None
+
+
+def url_env_name(label):
+    """The environment variable that may override this lane's address."""
+    slug = "".join(c if c.isalnum() else "_" for c in label).upper()
+    return LANE_URL_ENV_PREFIX + slug
+
+
+def url_for(label, default):
+    """(url, source_var, refusal) for a lane.
+
+    ``source_var`` is the NAME of the variable that supplied the address, or
+    None when the roster's own default was used. ``refusal`` is a reason the
+    override was not applied, or None.
+
+    A refusal is NOT silently skipped. An address that is not an http(s) URL is
+    the shape a typo takes, and falling back to the published placeholder would
+    report the lane NOT MEASURED while the operator believes they fixed it --
+    the same silent-substitution defect this module keeps removing. A refusal is
+    returned so the caller can publish it.
+    """
+    name = url_env_name(label)
+    val = (os.environ.get(name) or "").strip()
+    if not val:
+        return default, None, None
+    try:
+        parts = urlsplit(val)
+    except ValueError as exc:
+        return default, name, "unparseable address: %s" % exc
+    if parts.scheme not in ("http", "https"):
+        return default, name, ("scheme %r is not http or https; got %r"
+                               % (parts.scheme or "", val))
+    if not parts.netloc:
+        return default, name, "address names no host: %r" % val
+    return val, name, None
 
 
 def _request(url, timeout=TIMEOUT, key=None):
@@ -1016,8 +1068,14 @@ def probe_all(lanes=LANES, timeout=TIMEOUT):
     caller that builds its own lane list still gets the same behaviour, and so
     the environment is read at probe time instead of at import.
     """
-    return [probe(label, url, kind, timeout, key_for(label)[0])
-            for label, url, kind in lanes]
+    rows = []
+    for label, url, kind in lanes:
+        resolved, source, refusal = url_for(label, url)
+        row = probe(label, resolved, kind, timeout, key_for(label)[0])
+        row["address_source"] = source
+        row["address_refusal"] = refusal
+        rows.append(row)
+    return rows
 
 
 def _annotate_hosts(rows):
