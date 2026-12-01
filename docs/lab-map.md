@@ -8,7 +8,7 @@ outside this repo.
 
 | role | machine | what runs on it |
 |---|---|---|
-| big lane | RTX 5090, 32 GB | vLLM: 40B at 262,144 with NVFP4 KV |
+| big lane | RTX 5090, 32 GB | vLLM: 27B Q6_K at 262,144 with NVFP4 KV |
 | second lane | RTX 3090, 24 GB | vLLM: 27B at 262,144 with int4 KV |
 | operator box | RTX 5080, 16 GB, Windows | Hermes Agent, Lorca, MCP bridges, OpenDecider (CPU) |
 
@@ -19,14 +19,14 @@ The 5080 does not serve a model. Its card belongs to the operator and to games.
 | | 5090 | 3090 |
 |---|---|---|
 | engine | vLLM 0.34 | vLLM 0.34 |
-| weights | 40B, IQ4_XS + 4-bit MTP head, 4.451 bpw | 27B, W4A16 pack-quantized int4, group 128 |
+| weights | 27B Q6_K GGUF, 21 GB | 27B W4A16 safetensors, 14.5 GB |
 | window | 262,144 | 262,144 |
 | KV dtype | nvfp4 | int4_per_token_head |
 | KV pool | 335,544 tokens | 279,240 tokens |
-| VRAM | 31,367 MiB | 22,330 MiB |
-| served name | `q40b-q3k` | `q27b-fast` |
+| VRAM | 30,425 MiB | 22,330 MiB |
+| served name | `q40b-q3k` (historical; the weights are the 27B) | `q27b-fast` |
 | endpoint | `<5090-host>:8081` | `<3090-host>:8082`, tunnel `127.0.0.1:18082` |
-| decode | 43.6 tok/s at c1, 68.4 at c8 | 50.8 tok/s at c1 |
+| decode | not measured on these weights | 50.8 tok/s at c1 |
 
 Both parsers are on: `--reasoning-parser qwen3` and
 `--enable-auto-tool-choice --tool-call-parser qwen3_coder`. Thinking arrives in

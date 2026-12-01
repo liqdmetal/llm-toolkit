@@ -9,14 +9,16 @@ Hermes.
 
 | | RTX 5090, 32 GB | RTX 3090, 24 GB |
 |---|---|---|
-| model | 40B, IQ4_XS | 27B, int4 W4A16 |
+| model | 27B, Q6_K GGUF | 27B, int4 W4A16 |
 | window | 262,144 | 262,144 |
 | KV dtype | nvfp4 | int4 |
 | pool | 335,544 tokens | 279,240 tokens |
-| decode | 43.6 tok/s (c1) | 50.8 tok/s (c1) |
+| decode | — | 50.8 tok/s (c1) |
 
-Both run vLLM with the thinking parser and the tool-call parser on, so reasoning
-arrives in its own field and tool calls come back structured. The 27B is a hybrid
+Both run vLLM with the reasoning parser and the tool-call parser on, so
+reasoning arrives in its own field and tool calls come back structured. The
+5090 additionally passes `enable_thinking: false` in its chat-template kwargs,
+so it answers without deliberating unless the caller asks. The 27B is a hybrid
 (16 of 64 layers are full attention), which is why a quarter-million window fits
 on a 24 GB card.
 
