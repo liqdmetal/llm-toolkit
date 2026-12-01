@@ -94,4 +94,4 @@ capacity knob.
 `max_model_len` is a promise. Confirm it with a retrieval probe at depth — plant a
 random string about 10% into a long filler prompt and ask for it back.
 
-Scripts for the above: [gguf_geometry.py](https://github.com/liqdmetal/llm-toolkit/blob/master/bench/gguf_geometry.py) sizes a window from a GGUF header without downloading the tensors, [needle.py](https://github.com/liqdmetal/llm-toolkit/blob/master/bench/needle.py) is the depth check, and [deploy/README.md](https://github.com/liqdmetal/llm-toolkit/blob/master/deploy/README.md) documents the failures. MIT.
+Scripts for the above: [gguf_geometry.py](https://github.com/liqdmetal/llm-toolkit/blob/master/bench/gguf_geometry.py) sizes a window from a GGUF header without downloading the tensors, [needle.py](https://github.com/liqdmetal/llm-toolkit/blob/master/bench/needle.py) is the depth check, and [deploy/README.md](https://github.com/liqdmetal/llm-toolkit/blob/master/deploy/README.md) documents the failures.
