@@ -23,6 +23,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import ipaddress
 
 OLLAMA = os.environ.get("SHAPE_OLLAMA", "http://203.0.113.11:11434")
 MODEL = os.environ.get("SHAPE_MODEL", "defiant9b-abliterated:256k")
@@ -286,6 +287,62 @@ SHAPE_LADDER = (
     ("http://127.0.0.1:11434", "qwen2.5:0.5b"),
 )
 
+
+RFC5737_NETS = ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")
+"""RFC 5737 TEST-NET-1/2/3 -- addresses reserved for documentation.
+
+No packet sent to these leaves the host, so a rung configured with one can
+never be dialled for real. Same list `fleet_probe` carries, restated here
+because fleet_probe imports THIS module (at :292, :355 and :844), so importing
+it back would be circular. The duplication is checked: a pin asserts both
+surfaces classify the same address the same way.
+"""
+
+
+def placeholder_address_reason(url):
+    """Why this address cannot be dialled for real, or None.
+
+    MEASURED 2026-12-09 on this box, the defect this exists to fix: every rung
+    of `SHAPE_LADDER` carries a TEST-NET address, because this file is published
+    and a real host does not belong in a commit. That redaction is correct. What
+    was wrong is that nothing recorded it, so the default shaping path -- the one
+    every caller without an explicit override uses -- published:
+
+        no shaping lane in the default ladder resolves; tried:
+          http://203.0.113.11:11434 listing unreadable (cannot tell whether
+             'qwen3.5:27b' is present)
+          http://127.0.0.1:11434 listing unreadable (cannot tell whether
+             'qwen2.5:0.5b' is present)
+
+    "listing unreadable" is exactly what a crashed daemon on a real address
+    reports. The two have opposite remedies: a placeholder means point the rung
+    at a routable address (or reach it through the tunnel), a dead daemon means
+    restart it. An operator reading that message would restart a server that was
+    never down and never asked for.
+    """
+    try:
+        host = urllib.parse.urlsplit(url).hostname
+    except ValueError:
+        return None
+    if not host:
+        return None
+    lowered = host.lower()
+    for name in ("example.com", "example.net", "example.org"):
+        if lowered == name or lowered.endswith("." + name):
+            return "documentation hostname %s (RFC 2606)" % name
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return None
+    for net in RFC5737_NETS:
+        if ip in ipaddress.ip_network(net):
+            return "documentation address in %s (RFC 5737 TEST-NET)" % net
+    if ip.version == 6 and ip in ipaddress.ip_network("2001:db8::/32"):
+        return "documentation address in 2001:db8::/32 (RFC 3849)"
+    if ip.is_unspecified:
+        return "unspecified address %s -- dials this host, not a peer" % ip
+    return None
+
 #: Hosts that are deliberately NOT shaping lanes, with the reason. Kept as data
 #: so a future edit has to argue with the fleet rather than rediscover it.
 SHAPE_NOT_LANES = {
@@ -428,6 +485,19 @@ def resolve_lane(model: str | None = None, ollama: str | None = None,
             # UNANSWERED, not as False and not as a violation, and the skip is
             # named in any failure so an operator can tell "not installed" from
             # "could not ask".
+            #
+            # AND an unreadable listing is not one fact. MEASURED 2026-12-09:
+            # both rungs of the default ladder are documentation addresses, so
+            # every shaped call without an explicit override failed softly with
+            # "listing unreadable", which is verbatim what a crashed daemon on a
+            # real address reports -- opposite remedies. The reason is named.
+            why = placeholder_address_reason(where)
+            if why:
+                attempts.append(
+                    f"{where} is never dialled: {why} -- this rung carries no "
+                    f"routable address, so {wanted!r} was never looked for "
+                    f"(not a down daemon; point the rung at a real host)")
+                continue
             attempts.append(f"{where} listing unreadable (cannot tell whether "
                             f"{wanted!r} is present)")
             continue

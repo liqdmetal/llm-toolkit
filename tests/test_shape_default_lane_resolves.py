@@ -245,12 +245,24 @@ def test_an_unreadable_listing_is_not_read_as_model_absent():
 
 
 def test_an_unreadable_rung_is_reported_as_unanswered_not_as_absent():
-    """The refusal must distinguish "could not ask" from "asked, not there"."""
+    """The refusal must distinguish "could not ask" from "asked, not there".
+
+    CORRECTED 2026-12-09. This arm used to answer `None` for the ladder's own
+    rung `203.0.113.11:11434` -- a documentation address -- to stand for "an
+    unreadable listing". Those are two different facts with opposite remedies,
+    and shape.py now separates them: a TEST-NET rung says "is never dialled",
+    while a routable address whose listing failed says "listing unreadable".
+    So the fixture is a REAL address that cannot be read, which is the situation
+    the phrase this arm asserts actually describes.
+    """
+    unreadable = "http://192.168.1.124:11434"   # routable, genuinely unreadable
+    ladder = ((unreadable, "counted-nowhere"), (shape.SHAPE_LADDER[-1]))
+
     def prober(host, timeout):
-        return None if host == "http://203.0.113.11:11434" else set()
+        return None if host == unreadable else set()
 
     with pytest.raises(shape.ShaperUnavailable) as ei:
-        shape.resolve_lane(timeout=1.0, prober=prober)
+        shape.resolve_lane(timeout=1.0, prober=prober, ladder=ladder)
     text = str(ei.value)
     assert "unreadable" in text, (
         "the refusal folded an unreadable listing into 'not installed': %r"
