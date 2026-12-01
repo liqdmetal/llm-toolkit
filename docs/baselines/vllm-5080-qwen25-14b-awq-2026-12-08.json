@@ -1,0 +1,49 @@
+{
+  "engine": "vllm",
+  "engine_version": "0.34.0",
+  "host": "5080 (DESKTOP-V52NF2O, WSL Ubuntu-24.04)",
+  "card": "RTX 5080 16,303 MiB",
+  "model": "/root/models/qwen25-14b-awq",
+  "model_source": "Qwen/Qwen2.5-14B-Instruct-AWQ",
+  "model_revision": "539535859b135b0244c91f3e59816150c8056698",
+  "quantization": "awq (4-bit), torch_dtype float16",
+  "layers": 48,
+  "served_name": "qwen25-14b-awq",
+  "max_model_len": 8192,
+  "gpu_memory_utilization": 0.88,
+  "measured_at": "2026-12-08",
+  "measured_by": "chef",
+  "decode": {
+    "method": "delta of two run lengths (cancels TTFT)",
+    "short": {"max_tokens": 32, "wall_s": 0.680, "completion_tokens": 32},
+    "long": {"max_tokens": 256, "wall_s": 3.088, "completion_tokens": 172},
+    "decode_tok_s": 58.1,
+    "ttft_s_intercept": 0.129,
+    "note": "Never quote tokens/total-wall as a decode rate: the same run gives 47.1 and 55.7 by that method."
+  },
+  "throughput_agg_tok_s": {"c1": 64.9, "c4": 198.8, "c8": 361.3},
+  "vram_used_mib": 13760,
+  "vram_total_mib": 16303,
+  "temperature_c_idle": 47,
+  "power_w_idle": 55.48,
+  "sm_clock_mhz": 1687,
+  "garble_canary": {
+    "tool": "comms-lane/vllm_canary.py",
+    "concurrency": 8,
+    "runs": 1,
+    "measured": 12,
+    "unmeasured": 0,
+    "tagged": 0,
+    "garble_rate": 0.0,
+    "greedy_drift": "NOT COMPUTABLE -- 6 of 6 greedy cases had one trial; pass --runs 2",
+    "jsonl": "C:/testingtemp/canary-rolling-14b.jsonl",
+    "history": "13 records, 0 tagged (this file is 14B only; the 0.5B history is a separate file with 153 records, 0 tagged)"
+  },
+  "why_this_model": "Replaces Qwen2.5-0.5B-Instruct, which held 10,749 MiB of a 16 GB card to serve a ~1 GB model at 2048 context. A 0.5B at 2048 cannot exercise full-size behaviour, so the garble watch was measuring the toy rather than the lane.",
+  "not_measured": [
+    "no supervisor: nothing restarts this if it dies",
+    "/dev/shm must be remounted to 12G after every WSL restart",
+    "peak VRAM under sustained batch load",
+    "TLS/API key: still loopback-only with no auth"
+  ]
+}

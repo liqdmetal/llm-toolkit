@@ -5,17 +5,53 @@ Where something is unmeasured this document says so rather than filling the gap.
 
 ## What is actually running
 
-Re-measured **2026-12-08**. The PID below is from that run; the argv is unchanged
-from 2026-11-29.
+Re-measured **2026-12-08**. The model line changed that day: the 0.5B below is
+recorded as HISTORY, and the 14B is what serves now.
 
-    PID 379 (the `vllm serve` process), under wrapper PID 298
-    uptime at measurement: 01:55:14
-    /root/vllm-lab/bin/python /root/vllm-lab/bin/vllm serve Qwen/Qwen2.5-0.5B-Instruct \
+### Current: Qwen2.5-14B-Instruct-AWQ (since 2026-12-08)
+
+    PID 516 (APIServer), EngineCore 636, under the keepalive wrapper
+    /root/vllm-lab/bin/python -m vllm.entrypoints.openai.api_server \
+      --model /root/models/qwen25-14b-awq \
+      --served-model-name qwen25-14b-awq \
       --host 127.0.0.1 --port 8000 \
-      --max-model-len 2048 \
-      --gpu-memory-utilization 0.55 \
-      --dtype bfloat16 \
-      --served-model-name qwen2.5-0.5b
+      --max-model-len 8192 \
+      --gpu-memory-utilization 0.88 \
+      --dtype float16 \
+      --trust-remote-code
+
+| property | value | how it was established |
+|---|---|---|
+| model | `/root/models/qwen25-14b-awq` | `/v1/models` `root` field |
+| source | `Qwen/Qwen2.5-14B-Instruct-AWQ` rev `539535859b135b0244c91f3e59816150c8056698` | the HF cache snapshot the copy came from |
+| quantization | **awq (4-bit)**, 48 layers | `config.json` `quantization_config.quant_method` |
+| served name | `qwen25-14b-awq` | `/v1/models` `id` field |
+| dtype | `float16` | argv; the AWQ weights are fp16-declared, so this is NOT a downcast of a bf16 model |
+| engine | vLLM 0.34.0 | `system_fingerprint` in a completion response |
+| bind | `127.0.0.1:8000` — loopback only | argv |
+| auth | **none** | no `--api-key` |
+| VRAM | **13,760 MiB** of 16,303 MiB | `nvidia-smi` |
+| temperature | 47 °C idle, 10 % util | `nvidia-smi` |
+| power | 55.5 W idle / 1687 MHz SM | `nvidia-smi` |
+| decode | **58.1 tok/s** (delta method) | two run lengths, TTFT cancelled |
+| TTFT | ~0.129 s intercept | same fit |
+| throughput | c1 64.9 · c4 198.8 · **c8 361.3** agg tok/s | 64-token generations, thread pool |
+| garble | **12 measured, 0 unmeasured, 0 tagged** at c=8 | `comms-lane/vllm_canary.py` |
+
+Weights are staged onto **ext4** at `/root/models/qwen25-14b-awq`. mmap of
+safetensors over `/mnt/c` (9p) is unreliable, so do not serve straight from the
+Windows HF cache.
+
+**Why the model changed.** The 0.5B held **10,749 MiB of a 16 GB card to serve a
+~1 GB model at 2048 context**. A 0.5B at 2048 cannot exercise full-size behaviour,
+so the garble watch was measuring the toy rather than the lane. The 14B is 4-bit
+AWQ, fits with room for 8192 context, and is the same order of model the 5090
+already serves.
+
+### History: Qwen2.5-0.5B-Instruct (2026-11-29 → 2026-12-08)
+
+The 0.5B is no longer served. Its recorded values stay for comparison, because
+the whole point of this file is that a rollback target is measured, not recalled.
 
 | property | value | how it was established |
 |---|---|---|
@@ -76,12 +112,13 @@ mount -o remount,size=12G /dev/shm 2>/dev/null || true
 source /root/vllm-lab/bin/activate
 export LD_LIBRARY_PATH=/usr/lib/wsl/lib:${LD_LIBRARY_PATH:-}
 export VLLM_WORKER_MULTIPROC_METHOD=spawn
-nohup /root/vllm-lab/bin/vllm serve Qwen/Qwen2.5-0.5B-Instruct \
+nohup /root/vllm-lab/bin/vllm serve /root/models/qwen25-14b-awq \
+  --served-model-name qwen25-14b-awq \
   --host 127.0.0.1 --port 8000 \
-  --max-model-len 2048 \
-  --gpu-memory-utilization 0.55 \
-  --dtype bfloat16 \
-  --served-model-name qwen2.5-0.5b >> /root/serve-baseline_restore.log 2>&1 &
+  --max-model-len 8192 \
+  --gpu-memory-utilization 0.88 \
+  --dtype float16 \
+  --trust-remote-code >> /root/serve-14b.log 2>&1 &
 ```
 
 Note: `VLLM_ATTENTION_BACKEND=TORCH_SDPA` appears in the older serve script and is
@@ -94,31 +131,34 @@ believe you have chosen SDPA; you have not.
 1. **It answers.**
    `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/health` → `200`
 
-2. **It is the model and dtype you meant.**
-   `curl -s http://127.0.0.1:8000/v1/models` → `id` is `qwen2.5-0.5b`, `root` is
-   `Qwen/Qwen2.5-0.5B-Instruct`.
+2. **It is the model you meant.**
+   `curl -s http://127.0.0.1:8000/v1/models` → `id` is `qwen25-14b-awq`, `root` is
+   `/root/models/qwen25-14b-awq`, `max_model_len` is `8192`.
 
-3. **The dtype was NOT silently downcast.** This is the check that matters:
-
-   ```bash
-   grep -c "Casting torch.bfloat16 to torch.float16" /root/serve-turbo.log
-   ```
-
-   The answer must be `0`. The model's `config.json` declares `torch_dtype:
-   bfloat16`; passing `--dtype float16` makes vLLM cast every weight down and WARN
-   on each one. Neither warning is fatal, so the endpoint answers 200 and reports
-   its model name while serving fp16 — every liveness check this lab owned would
-   say "fine". bf16 has 8 exponent bits (max ~3.39e38) and fp16 has 5 (max 65,504),
-   so a downcast model can emit inf/NaN mid-forward.
+3. **The dtype check does NOT apply to this model, and saying so matters more
+   than repeating the ritual.** The 0.5B section below greps for
+   `Casting torch.bfloat16 to torch.float16` and requires `0`. That check exists
+   because the 0.5B declares `torch_dtype: bfloat16` and `--dtype float16` downcast
+   it. **Qwen2.5-14B-Instruct-AWQ declares float16 weights**, so `--dtype float16`
+   is the model's own dtype, not a downcast. Running the grep against the 14B log
+   returns `0` for the trivial reason that there was nothing to cast — a green
+   check that proves nothing. Do not bank it as dtype verification.
 
 4. **It is fast.**
-   `python comms-lane/vllm_decode_rate.py --model qwen2.5-0.5b`
-   Expect ~550 tok/s decode and ~0.03 s TTFT (measured: 551.7 / 0.028).
+   `python comms-lane/vllm_decode_rate.py --model qwen25-14b-awq`
+   Measured **58.1 tok/s** decode, **~0.129 s** TTFT intercept. At c=8 aggregate is
+   **361.3 tok/s**. Do not compare this to the 0.5B's ~550 tok/s: a 14B is
+   expected to be an order of magnitude slower per stream and that is not a
+   regression.
 
 5. **It is not garbling.**
-   `python comms-lane/vllm_canary.py --model qwen2.5-0.5b --concurrency 8`
+   `python comms-lane/vllm_canary.py --model qwen25-14b-awq --concurrency 8`
+   Measured this run: **12 measured, 0 unmeasured, 0 tagged**, rate 0.0.
    `tagged` must be 0 and `unmeasured` must be 0. A garble_rate of `None` means the
    run measured nothing — that is a broken run, not a clean one.
+
+   This file APPENDS. The 14B and the 0.5B keep separate jsonl files on purpose, so
+   a clean 14B file cannot be confused with 153 historical 0.5B records.
 
 ## Rollback
 
