@@ -28,6 +28,7 @@ Stdlib only. Usage:
 Exit 0 whether lanes are up or down: a down lane is data, not an error of the
 probe. Only a broken probe exits non-zero.
 """
+import ipaddress
 import json
 import os
 import sys
@@ -164,6 +165,60 @@ def key_env_name(label):
     """The environment variable that may hold an API key for this lane."""
     slug = "".join(c if c.isalnum() else "_" for c in label).upper()
     return LANE_KEY_ENV_PREFIX + slug
+
+
+RFC5737_NETS = ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")
+"""RFC 5737 TEST-NET-1/2/3 -- addresses reserved for documentation.
+
+No packet sent to these leaves the host, so they can never be dialled for
+real: a lane configured with one is not a down machine, it is a lane nobody
+has given a routable address yet.
+"""
+
+
+def placeholder_address_reason(base_url):
+    """Why this lane's address cannot be dialled for real, or None.
+
+    The roster in `LANES` carries TEST-NET addresses on purpose -- this file is
+    published, and a real host or WAN address does not belong in a commit. That
+    redaction is correct. What was NOT correct is that nothing recorded it: a
+    lane at `203.0.113.11:11434` answers nothing on any machine, so the probe
+    reported it `DOWN` with a timeout, which is exactly what a crashed daemon
+    on a real address reports.
+
+    MEASURED 2026-12-08 on this box: the probe published `3090 DOWN  URLError:
+    <urlopen error timed out>` while `curl http://<the real 3090>:11434/api/tags`
+    answered **200**, and `18082` -- the ssh tunnel to that same card -- answered
+    200 too. So the box was serving and the probe said the box was unreachable.
+
+    `reachable: False` from a placeholder address therefore means "never
+    dialled the real machine", whose remedy is to point the lane at its real
+    address or reach it through the tunnel -- and not "the machine is down",
+    whose remedy is to restart it. Those are opposite actions, so the row has to
+    say which one it is.
+    """
+    try:
+        host = urlsplit(base_url).hostname
+    except ValueError:
+        return None
+    if not host:
+        return None
+    lowered = host.lower()
+    for name in ("example.com", "example.net", "example.org"):
+        if lowered == name or lowered.endswith("." + name):
+            return "documentation hostname %s (RFC 2606)" % name
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return None
+    for net in RFC5737_NETS:
+        if ip in ipaddress.ip_network(net):
+            return "documentation address in %s (RFC 5737 TEST-NET)" % net
+    if ip.version == 6 and ip in ipaddress.ip_network("2001:db8::/32"):
+        return "documentation address in 2001:db8::/32 (RFC 3849)"
+    if ip.is_unspecified:
+        return "unspecified address %s -- dials this host, not a peer" % ip
+    return None
 
 
 HOSTED_KINDS = ("openai",)
@@ -826,6 +881,7 @@ def probe(label, base_url, kind, timeout=TIMEOUT, key=None):
     """
     started = time.time()
     key_src = key_for(label)[1] if key else None
+    placeholder = placeholder_address_reason(base_url)
     try:
         models = list_models(base_url, kind, timeout, key)
         # Reachable says the process answers; residency says it can serve now.
@@ -880,6 +936,18 @@ def probe(label, base_url, kind, timeout=TIMEOUT, key=None):
             "key_source": key_src,
             "latency_ms": round((time.time() - started) * 1000),
             "error": None,
+            # Whether this lane's address is a documentation placeholder, and
+            # why. Carried on the UP row too: the row schema must not depend on
+            # the outcome, and a placeholder address that happens to answer
+            # (a local mock, a tunnel bound nearby) is still not a real peer.
+            "address_is_placeholder": placeholder is not None,
+            "address_placeholder_reason": placeholder,
+            # Present on the UP row as None for the same reason slot_cause is:
+            # this module's own parity pin asserts a row's SHAPE must not depend
+            # on whether the lane happened to answer
+            # (test_a_down_row_and_an_up_row_carry_the_same_keys). A down-only
+            # key would re-introduce exactly the defect that pin exists for.
+            "unreachable_cause": None,
             # The owner's reason this host is out of scope for dispatch, or None.
             # Carried on the row so --json names it too: a router reading the
             # machine surface must see the same exclusion the human line prints.
@@ -928,6 +996,13 @@ def probe(label, base_url, kind, timeout=TIMEOUT, key=None):
             "key_source": key_src,
             "latency_ms": round((time.time() - started) * 1000),
             "error": "%s: %s" % (type(exc).__name__, exc),
+            "address_is_placeholder": placeholder is not None,
+            "address_placeholder_reason": placeholder,
+            # WHY this lane could not be read. A placeholder address was never
+            # dialled against the real machine, so its `reachable` False is not
+            # a statement about that machine at all.
+            "unreachable_cause": ("placeholder_address" if placeholder
+                                  else "connect_failed"),
             # Carried here too, so the row schema does not depend on whether the
             # lane answered -- the same contract slot_cause and parked follow.
             "not_lane": not_lane_reason(base_url),
@@ -1028,6 +1103,20 @@ def main(argv):
                   % (width, r["lane"], r["resident_error"]))
     up = sum(1 for r in rows if r["reachable"])
     print("[%d/%d] lanes reachable" % (up, len(rows)))
+    # A lane whose configured address is a documentation placeholder was never
+    # dialled against the real machine, so it must not be counted among lanes
+    # that were measured and found down. `.get` on purpose: a caller that builds
+    # its own rows (every test that stubs probe_all) predates these keys, and a
+    # missing key must mean "not stated", not KeyError and not "measured down".
+    unresolved = [r for r in rows
+                  if r.get("unreachable_cause") == "placeholder_address"]
+    if unresolved:
+        print("[%d] lane(s) NOT MEASURED -- configured address is a "
+              "placeholder, so no real machine was dialled: %s"
+              % (len(unresolved), ", ".join(r["lane"] for r in unresolved)))
+        for r in unresolved:
+            print("  %-*s       %s" % (width, r["lane"],
+                                        r["address_placeholder_reason"]))
     # The number that was invisible before: local capacity that is up and
     # doing nothing. A reachable-but-idle lane is the expensive default this
     # tool exists to expose, because the router falls through to a billed one.
