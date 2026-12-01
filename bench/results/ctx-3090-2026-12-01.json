@@ -1,0 +1,34 @@
+{
+ "when": "2026-12-01",
+ "what": "Second lane brought in line: 27B hybrid at int4 weights and int4 KV on a 24 GB card with a 1.9 GiB co-tenant, thinking ON, tool calls structured",
+ "serving": {
+  "engine": "vllm 0.34",
+  "weights": "27B, W4A16 pack-quantized int4, group 128, embeddings 8-bit, MTP head 4-bit",
+  "kv_cache_dtype": "int4_per_token_head",
+  "attention_backend": "TRITON_ATTN",
+  "max_model_len": 160000,
+  "max_num_seqs": 4,
+  "gpu_memory_utilization": 0.97,
+  "max_num_batched_tokens": 1024,
+  "enforce_eager": true,
+  "reasoning_parser": "qwen3",
+  "tool_call_parser": "qwen3_coder",
+  "kv_pool_tokens": 162711,
+  "vram_mib": 22323
+ },
+ "measured": {
+  "decode_single_stream_tok_s": 50.8,
+  "reasoning_tokens_easy_prompt": 22,
+  "reasoning_field": "message.reasoning (vllm 0.34), not reasoning_content",
+  "tool_call": "structured: get_weather({\"city\": \"Edmonton\"}), finish_reason tool_calls",
+  "hard_prompt_at_300_tokens": "finish_reason length, 300 reasoning tokens, content null"
+ },
+ "why_the_window_is_160k_not_262k": "The card has 24,576 MiB and a 1,918 MiB co-tenant service. After 13.79 GiB of weights and warmup, 4.65 GiB was free and the KV planner was allowed 2.85 GiB. A 262,144 window at 18.2 KiB/token needs 4.45 GiB, so the server refused to start rather than silently truncate. Freeing the co-tenant restores the full window; otherwise 160,000 fits with 162,711 tokens of pool.",
+ "blockers_and_fixes": [
+  "size mismatch 4096x5120: config.json from the larger sibling described 96 layers; a 64-layer config plus its tokenizer dir fixed the load.",
+  "torchaudio built for CUDA 13.0 against a torch reporting 13.2 raised at import; a shadow module on PYTHONPATH kept the root-owned venv untouched.",
+  "Triton's driver.c JIT needed Python.h and the host has no python3-devel and no sudo; headers copied from another box and CPATH pointed at them.",
+  "CUDA graph capture auto-enabled and cost ~2.7 GiB; --enforce-eager returned it to the KV budget."
+ ],
+ "contrast_other_lane": "The 32 GB card serves the same family at 6-bit with a 262,144 window and a 335,544-token pool, because it has no co-tenant and 8 GB more VRAM."
+}
