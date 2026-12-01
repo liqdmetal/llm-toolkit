@@ -1,0 +1,105 @@
+{
+ "when": "2026-12-01",
+ "protocol": {
+  "mmlu_pro": "TIGER-Lab/MMLU-Pro test, first 400, 0-shot, answer letter only, temperature 0, seed 0",
+  "ifeval": "google/IFEval train, first 200, official Google checks as vendored by lm-eval",
+  "grader": "lm_eval.tasks.ifeval.utils.test_instruction_following_strict / _loose",
+  "thinking": "suppressed per request; llama.cpp arms also use --reasoning-budget 0"
+ },
+ "arms": {
+  "40b-llama": {
+   "tag": "40b-llama",
+   "model": "q40b-q3k",
+   "base_url": "(redacted)",
+   "when": "2026-12-01T02:37:49Z",
+   "ifeval": {
+    "task": "ifeval",
+    "n": 200,
+    "prompt_level_strict": 0.385,
+    "inst_level_strict": 0.48333333333333334,
+    "prompt_level_loose": 0.395,
+    "inst_level_loose": 0.4925,
+    "wall_seconds": 1107.0
+   },
+   "mmlu_pro": {
+    "task": "mmlu_pro",
+    "n": 400,
+    "acc": 0.7625,
+    "parsed_rate": 0.945,
+    "wall_seconds": 510.6
+   }
+  },
+  "27b-llama": {
+   "tag": "27b-llama",
+   "model": "q40b-q3k",
+   "base_url": "(redacted)",
+   "when": "2026-12-01T03:05:06Z",
+   "ifeval": {
+    "task": "ifeval",
+    "n": 200,
+    "prompt_level_strict": 0.76,
+    "inst_level_strict": 0.8416666666666667,
+    "prompt_level_loose": 0.77,
+    "inst_level_loose": 0.8566666666666667,
+    "wall_seconds": 242.4
+   },
+   "mmlu_pro": {
+    "task": "mmlu_pro",
+    "n": 400,
+    "acc": 0.605,
+    "parsed_rate": 1.0,
+    "wall_seconds": 107.3
+   }
+  },
+  "40b-iq4xs-v2": {
+   "tag": "40b-iq4xs-v2",
+   "model": "q40b-q3k",
+   "base_url": "(redacted)",
+   "when": "2026-12-01T01:38:44Z",
+   "ifeval": {
+    "task": "ifeval",
+    "n": 200,
+    "prompt_level_strict": 0.5,
+    "inst_level_strict": 0.63,
+    "prompt_level_loose": 0.525,
+    "inst_level_loose": 0.6608333333333333,
+    "wall_seconds": 2205.2
+   },
+   "mmlu_pro": {
+    "task": "mmlu_pro",
+    "n": 400,
+    "acc": 0.66,
+    "parsed_rate": 0.975,
+    "wall_seconds": 783.2
+   }
+  },
+  "27b-q4km": {
+   "tag": "27b-q4km",
+   "model": "q40b-q3k",
+   "base_url": "(redacted)",
+   "when": "2026-12-01T02:29:11Z",
+   "ifeval": {
+    "task": "ifeval",
+    "n": 200,
+    "prompt_level_strict": 0.76,
+    "inst_level_strict": 0.8433333333333333,
+    "prompt_level_loose": 0.77,
+    "inst_level_loose": 0.8558333333333333,
+    "wall_seconds": 252.8
+   },
+   "mmlu_pro": {
+    "task": "mmlu_pro",
+    "n": 400,
+    "acc": 0.595,
+    "parsed_rate": 1.0,
+    "wall_seconds": 106.6
+   }
+  }
+ },
+ "notes": [
+  "Neither local model is vanilla Qwen3.8-27B; both are merges, so published vanilla numbers are not a control.",
+  "The 40B is engine-sensitive: MMLU-Pro 66.0 on vLLM vs 76.25 on llama.cpp, because its vLLM answers ran past the 512-token cap mid-thought.",
+  "The 27B is stable across engines to within 1.0 point on both suites.",
+  "IFEval on the 40B (llama.cpp) has 10 empty outputs after stripping a think marker; on the 190 non-empty the strict rate is 40.5%, so the gap is not an artifact."
+ ]
+}

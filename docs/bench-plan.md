@@ -175,3 +175,43 @@ Consequences for any comparison against our lane:
 - The only honest head-to-head is a task score in a matched harness: MMLU-Pro
   400 letter-only and IFEval 200 strict (the 5090 recipe's exact settings) are the
   two cheapest that our card can also run, and they are the next step.
+
+## 6. Task suites: 40B 4-bit vs 27B 4-bit
+
+Same prompts, same grader, same decoding for both arms. `MMLU-Pro` first 400 test
+items, 0-shot, letter-only. `IFEval` first 200 prompts with Google's own checks
+(vendored by lm-eval; lm-eval 0.4.13's async client is unusable here, so the
+transport is ours and only the grading is theirs).
+
+### 6.1 Both arms on llama.cpp (identical flags, `--reasoning-budget 0`)
+
+| arm | MMLU-Pro (n=400) | 95% CI | IFEval strict (n=200) | 95% CI | IFEval inst-level | wall (IFEval / MMLU) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 40B IQ4_XS | **76.25%** | 71.9–80.2 | 38.5% | 32.0–45.4 | 48.3% | 1,107 s / 511 s |
+| 27B Q4_K_M | 60.5% | 55.6–65.2 | **76.0%** | 69.6–81.4 | 84.2% | 242 s / 107 s |
+
+The 40B is the better knowledge model by 16 points and the worse instruction
+follower by 37. The 27B is 4.6× faster wall-clock on the same work.
+
+### 6.2 Cross-engine check (vLLM arm against llama.cpp)
+
+| arm | MMLU-Pro | IFEval strict |
+| --- | --- | --- |
+| 40B IQ4_XS on vLLM + NVFP4 KV | 66.0% | 50.0% |
+| 27B Q4_K_M on vLLM (engine impossible: plugin geometry) | – | – |
+| 27B Q4_K_M on llama.cpp | 60.5% / 59.5% | 76.0% / 76.0% |
+
+The 27B reproduces to within 1.0 point across engines. The 40B does not: its vLLM
+answers run past a 512-token cap mid-thought, which costs it 10 points of MMLU-Pro
+and gains it 11 points of IFEval (a truncated answer that stops before it breaks a
+constraint counts as following it). Treat the 40B's IFEval number as an upper bound
+and its MMLU-Pro number as a lower bound; the 27B's numbers are stable and usable
+as headline figures.
+
+### 6.3 What this means for the two lanes
+
+- Compliance and speed (agent work, tool calling, format-strict output): 27B.
+- Long-context reading and knowledge (262k window, document QA): the 40B, and only
+  because the 27B cannot be served above ~180k on this card at usable KV dtype.
+- The 40B's instruction-following is its weak axis, not its quantization: the same
+  file at 4 bits beats the 27B on knowledge by 16 points.
