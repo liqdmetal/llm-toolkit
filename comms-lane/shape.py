@@ -804,7 +804,28 @@ def shape_with_usage(task: str, system: str = DEFAULT_SYSTEM,
     # Only report what the server actually said. `or 0` would turn an absent
     # field into a measured zero, which is the defect class this repo keeps
     # meeting: a count that is present because someone defaulted it.
-    usage = {"model": data.get("model") or wanted, "basis": "measured"}
+    #
+    # MEASURED 2026-12-09 on pre-fix blob 882e5eb4: `basis` was the literal
+    # string "measured" on EVERY call, so a response carrying no
+    # prompt_eval_count, no eval_count and none of the four duration fields
+    # published
+    #
+    #     {"basis": "measured", "task_chars": 18, "shaped_chars": 9, ...}
+    #
+    # -- zero token numbers, with a basis asserting every number it reported had
+    # been measured. The keys were (correctly) omitted; the LABEL was not. Any
+    # caller totalling prompt_tokens+completion_tokens over a set of shaped calls
+    # therefore banked absent counts as a measured zero, which is the exact thing
+    # this file's comment above forbids and the one figure "shaping saves frontier
+    # tokens" rests on. A `/api/generate` served by a proxy that strips the
+    # counters is enough to produce it.
+    #
+    # The basis now states what was actually received: "measured" only when the
+    # server reported at least one token or duration count, otherwise
+    # "nothing-reported". It is not called "estimated" because nothing here is
+    # estimated -- an estimate would require the len()//4 arithmetic llm_client.py
+    # uses, and this module deliberately does no such arithmetic.
+    usage = {"model": data.get("model") or wanted}
     for src, dst in (("prompt_eval_count", "prompt_tokens"),
                      ("eval_count", "completion_tokens"),
                      ("load_duration", "load_ns"),
@@ -813,6 +834,14 @@ def shape_with_usage(task: str, system: str = DEFAULT_SYSTEM,
                      ("total_duration", "total_ns")):
         if src in data:
             usage[dst] = data[src]
+    # The label is set after the copy, from what the copy actually found.
+    usage["basis"] = (
+        "measured"
+        if any(k in usage for k in ("prompt_tokens", "completion_tokens",
+                                    "load_ns", "prompt_eval_ns", "eval_ns",
+                                    "total_ns"))
+        else "nothing-reported"
+    )
     # What the rewrite does to the prompt it replaces — the other half of the
     # trade, and the half nobody could see.
     usage["task_chars"] = len(task)
