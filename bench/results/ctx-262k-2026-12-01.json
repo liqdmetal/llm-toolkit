@@ -1,0 +1,47 @@
+{
+ "when": "2026-12-01",
+ "what": "Qwen3.8-27B (LOW-MTP-Q6_K, 22.43 GB) served on vLLM at its native 262,144 window on one one 32 GB card",
+ "why_it_was_hard": [
+  "vLLM cannot auto-derive this hybrid geometry from a GGUF alone: it needs a config.json that matches the file. The 40B config (96 layers) against the 27B weights produced 'size mismatch, got input (4096), mat (4096x5120)'.",
+  "The fix is a sibling tokenizer dir whose config.json carries the 27B shape: num_hidden_layers 64 and a layer_types list of 64 entries with 'full_attention' every 4th. Everything else (hidden 5120, 24 heads, 4 kv heads, head_dim 256, SSM 6144/128/4/16/48) is shared with the 40B."
+ ],
+ "geometry": {
+  "arch": "qwen35",
+  "layers": 64,
+  "full_attention_layers": 16,
+  "kv_heads": 4,
+  "key_value_length": 256,
+  "context_length": 262144,
+  "kv_per_token_nvfp4_measured_kib": 18.2
+ },
+ "serving": {
+  "model": "<models>/q27b-hi/<27B>-LOW-MTP-Q6_K.gguf",
+  "tokenizer_dir": "<models>/q27b",
+  "max_model_len": 262144,
+  "kv_cache_dtype": "nvfp4",
+  "gpu_memory_utilization": 0.95,
+  "enforce_eager": true,
+  "max_num_seqs": 8,
+  "max_num_batched_tokens": 2048,
+  "kv_pool_tokens": 335544,
+  "vram_mib": 29641
+ },
+ "measured": {
+  "decode_single_stream_tok_s": 55.8,
+  "decode_8_concurrent_tok_s": 151.1,
+  "prefill_short_tok_s": 2914,
+  "prefill_at_240k_tok_s": 1584,
+  "needle_151855_tokens": "found",
+  "needle_240955_tokens": "found"
+ },
+ "quant_fit_at_262144_nvfp4": {
+  "budget_mib": 30977,
+  "overhead_mib": 3844,
+  "kv_at_262144_mib": 4659,
+  "Q5_K_M_21.18GB": "fits, +2275 MiB",
+  "LOW-MTP-Q6_K_22.43GB": "fits, +1083 MiB",
+  "MTP-Q6_K_24.03GB": "does not fit, -443 MiB",
+  "MTP-Q8_0_30.24GB": "does not fit, -6365 MiB"
+ },
+ "contrast_40B": "The 40B IQ4_XS cannot reach 262,144 on this card: it needs 7.25 GiB of KV there and only 5.87 GiB is available, so it tops out near 180k-210k. Only the 3-bit 40B reaches 262k, at 8.41% worse perplexity."
+}
