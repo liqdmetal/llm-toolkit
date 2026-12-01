@@ -24,7 +24,7 @@ The 5080 does not serve a model. Its card belongs to the operator and to games.
 | KV dtype | nvfp4 | int4_per_token_head |
 | KV pool | 335,544 tokens | 279,240 tokens |
 | VRAM | 30,425 MiB | 22,330 MiB |
-| served name | `q40b-q3k` (historical; the weights are the 27B) | `q27b-fast` |
+| served name | `q27b-q6k` | `q27b-fast` |
 | endpoint | `<5090-host>:8081` | `<3090-host>:8082`, tunnel `127.0.0.1:18082` |
 | decode | not measured on these weights | 50.8 tok/s at c1 |
 
