@@ -1,5 +1,9 @@
 # vLLM lab inventory — 5090 / 3090 / 5080 / 4060
 
+> Historical. Kept for the measurements it recorded; the lanes, ports and
+> windows have moved on. `docs/lab-map.md` is the current state.
+
+
 Probed **2026-11-29 CST**, after the 5090 unit's `17:20:51 CST` start; the ollama auth
 probes were taken at `17:48 CST` (their `Date` headers say `23:48:16 GMT`). Nothing below
 was started, stopped or reloaded, and no inference request was sent. HTTP calls to serving

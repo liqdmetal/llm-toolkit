@@ -1,5 +1,9 @@
 # LLM lab — handoff notes
 
+> Historical. Kept for the measurements it recorded; the lanes, ports and
+> windows have moved on. `docs/lab-map.md` is the current state.
+
+
 Where this stands, what is measured, what is not. Written so someone who was not
 in the room can run it and cannot accidentally believe a number that was never
 measured.

@@ -1,5 +1,9 @@
 # vLLM on the 5080 — deploy, verify, rollback
 
+> Historical. Kept for the measurements it recorded; the lanes, ports and
+> windows have moved on. `docs/lab-map.md` is the current state.
+
+
 Every command and figure below was measured on this box on 2026-11-29, not recalled.
 Where something is unmeasured this document says so rather than filling the gap.
 

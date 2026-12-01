@@ -1,84 +1,68 @@
 # llm-toolkit
 
-Free-portal LLM toolkit: local Ollama → Nous Portal → OpenRouter, all free.
+Two things that grew in the same repo: a serving lab for local models, and a
+client that falls back to free remote portals. `docs/lab-map.md` is the current
+state of the lab; `docs/lorca-wiring.md` is how each lane is wired into Lorca and
+Hermes.
 
-Built and verified on a Windows RTX-3090 node running Hermes Agent. The
-toolkit wires free LLM endpoints into scripts without burning paid credits —
-local first (fast, private), aux fallbacks when local is down or the caller
-opts into remote.
+## The lab, today
 
-## What's in here
+| | RTX 5090, 32 GB | RTX 3090, 24 GB |
+|---|---|---|
+| model | 40B, IQ4_XS | 27B, int4 W4A16 |
+| window | 262,144 | 262,144 |
+| KV dtype | nvfp4 | int4 |
+| pool | 335,544 tokens | 279,240 tokens |
+| decode | 43.6 tok/s (c1) | 50.8 tok/s (c1) |
 
-- `llm_client.py` — shared client. Local Ollama first; Nous Portal and
-  OpenRouter as free aux. Router picks local, falls through to a free portal
-  if local errored or the caller opts into remote. All three backends are
-  free.
-- `skills/hermes-agent/` — snapshot of the Hermes Agent skill tree as it was
-  when this toolkit was assembled. Serves as a reference for how skills load,
-  how the Hermes credential store is laid out, and how the agent surfaces
-  (CLI, TUI, desktop, web, proxy) are configured.
-- `reference/` — curated notes: auth-wiring pattern, the free-portal routing
-  design, and the uncorked gateway smoke-test that proved the fallback end-to-end.
-- `comms-lane/` — vLLM serving probes that measure rather than assume:
-  baselines, batch invariance, a garble canary, prefix-cache placement, dtype
-  preflight, and `vllm_kv_probe.py` (usable context window + KV-dtype A/B).
-- `docs/` — supporting docs (auth wiring, design notes). No live secrets here.
-  `docs/vllm-kv-sizing.md` records the measured `--max-model-len` ceilings per KV
-  dtype and how to read them off a server's own refusal.
+Both run vLLM with the thinking parser and the tool-call parser on, so reasoning
+arrives in its own field and tool calls come back structured. The 27B is a hybrid
+(16 of 64 layers are full attention), which is why a quarter-million window fits
+on a 24 GB card.
 
-## Quickstart
+The operator box (RTX 5080, Windows) runs no model. It hosts Hermes, Lorca, the
+MCP bridges, and OpenDecider on CPU.
+
+## Tools
+
+- `bench/gguf_geometry.py` — window and KV cost from a GGUF header, no download.
+- `bench/needle.py` — retrieval at depth, reported against the API's own token count.
+- `bench/ppl_kl.py` — perplexity and KL across two stacks on one corpus.
+- `bench/suite_runner.py` — instruction-following and knowledge suites.
+- `deploy/vllm-hybrid-serve.sh` — the boot script both lanes derive from.
+- `deploy/README.md` — the five ways a hybrid GGUF fails to serve, and the fix.
+- `comms-lane/` — older serving probes from the Ollama era: batch invariance, a
+  garble canary, prefix-cache placement, KV-dtype preflight. The measurements are
+  still useful; the lane rosters in those files are historical.
+- `llm_client.py` — the original client: local first, then free Nous Portal and
+  OpenRouter fallbacks. See `docs/auth-wiring.md`.
+
+## Docs
+
+- `docs/lab-map.md` — what runs where, ports, windows, clients. Start here.
+- `docs/lorca-wiring.md` — wiring a lane into Lorca and Hermes, with the traps.
+- `docs/vllm-kv-sizing.md` — how to find a window a server will actually accept.
+- `docs/bench-plan.md` — the screen and the suites, and what they cost.
+- `docs/vllm-baseline.md`, `docs/vllm-lab-inventory.md`,
+  `docs/llm-lab-handoff.md`, `docs/vllm-5080-deploy-rollback.md` — historical.
+  Kept for the measurements; the rosters and ports in them have moved on.
+
+No live secrets here. Host addresses are placeholders; the real ones belong in
+client config, not in a repo.
+
+## The client
 
 ```bash
-# 1. Make sure your Hermes credential store is in place.
-#    This toolkit reads from ~/AppData/Local/hermes/auth.json (Windows) or
-#    ~/.hermes/auth.json (Unix) by default. See docs/auth-wiring.md.
-
-# 2. Drop llm_client.py on your PYTHONPATH (or the project dir).
-python3 llm_client.py        # prints a status report
-python3 -c "import llm_client; print(llm_client.status_report())"
-
-# 3. Call it.
-python3 - <<'PY'
-import llm_client
-r = llm_client.chat(
-    messages=[{"role":"user","content":"Say OK"}],
-    prefer_local=True,
-    aux_portal="openrouter",
-)
-print(r)
-PY
+python3 llm_client.py        # status report
 ```
 
-## Design
+```python
+import llm_client
+llm_client.chat(messages=[{"role": "user", "content": "Say OK"}], prefer_local=True)
+```
 
-Priority ladder:
-
-1. **Local Ollama** — Qwen 3.8 27B on the RTX 3090. Free, private, no network
-   egress for inference. Primary.
-2. **Nous Portal** — free models (`openai/gpt-5.6-luna`, `solar-pro-4-mini`,
-   `deepseek-ai/deepseek-v4-flash`). Aux. Read from the Hermes credential
-   store (OAuth token). Reachable at `https://inference-api.nousresearch.com/v1`.
-3. **OpenRouter** — free models (`nvidia/nemotron-3-*-a12b:free`). Aux. API key
-   from the Hermes credential store. Reachable at `https://openrouter.ai/api/v1`.
-
-The router:
-
-- Tries local first when `prefer_local=True` and Ollama is reachable.
-- Falls through to the chosen aux portal (default OpenRouter) on local failure
-  or when the caller opts into remote.
-- If the chosen aux fails, tries the other free portal automatically.
-
-Secrets are **never** committed. The client reads them at runtime from the
-Hermes credential store or from env vars. See `docs/auth-wiring.md`.
-
-## Verified behavior
-
-- Local Ollama `llama3.2:3b` returns content.
-- OpenRouter `nvidia/nemotron-3-super-120b-a12b:free` returns content.
-- Nous Portal `openai/gpt-5.6-luna` returns content.
-- Router: local→OpenRouter fallback works; local→Nous fallback works.
-- Gateway: when Ollama is down, a glass-tier key hits OpenRouter free model;
-  owner tier gets 503 (no free-portal fallback for owner).
+It reads credentials at runtime from the Hermes store or environment; nothing is
+committed. `docs/auth-wiring.md` lists the sources.
 
 ## License
 

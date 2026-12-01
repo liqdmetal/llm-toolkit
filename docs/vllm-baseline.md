@@ -1,5 +1,9 @@
 # OpenAI-compatible inference baseline
 
+> Historical. Kept for the measurements it recorded; the lanes, ports and
+> windows have moved on. `docs/lab-map.md` is the current state.
+
+
 `comms-lane/vllm_baseline.py` measures one engine, model, endpoint, and
 declared client concurrency per run. Every request, including localhost,
 requires `--allow-load`. Without it the program exits with the distinct
