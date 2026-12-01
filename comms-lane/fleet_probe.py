@@ -329,11 +329,41 @@ def list_resident(base_url, kind, timeout=TIMEOUT, key=None):
         if status == 200:
             # Ready. The model NAME is behind the key gate, so it is stated as
             # unknown instead of guessed.
-            return ["<loaded; name key-gated>"]
+            return _loaded_names(base, timeout, key)
         if status == 503:
             return []  # loading: up, but no capacity yet
         raise ValueError("llamacpp /health answered HTTP %s" % status)
     return None
+
+
+def _loaded_names(base, timeout, key):
+    """The name(s) a ready llama.cpp-shaped lane actually reports, or the marker.
+
+    READ, NOT ASSUMED. The name used to be published as UNREADABLE unconditionally
+    -- "<loaded; name key-gated>" -- on the reasoning that llama.cpp's /v1/models
+    is key-gated so the name is not recoverable. MEASURED 2026-12-01 against the
+    3090 vLLM lane on 127.0.0.1:18082: the server answers /health 200 AND
+    /v1/models 200 keyless on loopback with {"data":[{"id":"q27b-fast"}]}, while
+    this function published
+
+        resident = ['<loaded; name key-gated>']
+
+    So a probe that could read the name said it could not. That is the same
+    absent-vs-fabricated-absence class this module exists to catch, one field
+    over: `models` carried ['q27b-fast'] and `resident` carried a denial.
+
+    The marker is KEPT for the case it was written for -- a lane that answers
+    /health but refuses the listing (401/403) -- so a genuinely key-gated lane
+    still reports unknown rather than inventing a name. Any other failure also
+    keeps the marker: a listing that errored is not evidence of nothing loaded.
+    """
+    try:
+        names = list_models(base, "llamacpp", timeout, key)
+    except Exception:
+        return ["<loaded; name key-gated>"]
+    if names:
+        return list(names)
+    return ["<loaded; name key-gated>"]
 
 
 def read_slots(base_url, kind, timeout=TIMEOUT, key=None):
