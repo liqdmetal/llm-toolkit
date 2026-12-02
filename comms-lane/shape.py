@@ -398,7 +398,32 @@ def protocol_mismatch_reason(url, timeout: float) -> str | None:
     try:
         with urllib.request.urlopen(base + "/v1/models", timeout=timeout) as r:
             status = getattr(r, "status", None) or r.getcode()
-    except (urllib.error.URLError, urllib.error.HTTPError, OSError, ValueError):
+    except urllib.error.HTTPError as e:
+        # A KEY-GATED SERVER IS A FOURTH CASE, AND IT PUBLISHED THE DEAD-DAEMON
+        # SENTENCE. MEASURED 2026-12-10 on this fleet: the 5090's production vLLM
+        # at :8081 answers /api/tags 404 and /v1/models **401 keyed**, i.e. it is
+        # UP, alive, and refusing us for lack of a key -- and
+        # protocol_mismatch_reason returned None for it, so resolve_lane printed
+        #
+        #   http://192.168.1.232:8081 listing unreadable (cannot tell whether
+        #   'q27b-int4' is present)
+        #
+        # which is the identical sentence a host with NOTHING BOUND prints. Two
+        # opposite remedies -- supply a key / do not join this lane, versus
+        # restart the daemon -- behind one string, which is the class this file
+        # has now closed four times (placeholder, wrong protocol, dead, gated).
+        #
+        # 401 is the discriminator, not only 403: a 403 means "understood and
+        # forbidden", common for a route that exists but is switched off, while
+        # 401 is "no credentials" on a live HTTP server. Both are reported, and
+        # neither is called a MISMATCH, because neither is a protocol problem.
+        if e.code in (401, 403):
+            return ("answers /api/tags with 404 and /v1/models with HTTP %d, so "
+                    "this lane is UP but KEY-GATED: it wants credentials this "
+                    "router does not hold (not a down daemon, and not a "
+                    "protocol mismatch)" % e.code)
+        return None
+    except (urllib.error.URLError, OSError, ValueError):
         return None
     if status != 200:
         return None
