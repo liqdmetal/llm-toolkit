@@ -223,8 +223,8 @@ def name_installed(installed) -> str:
 #: WHY THE 5090 OLLAMA RUNG IS GONE, and must not come back by habit:
 #: the 5090 box (203.0.113.10) no longer runs ollama at all. Its 11434 endpoint
 #: is STOPPED AND DISABLED by the owner, replaced by production
-#: vllm-q3tensor-5090.service serving the 40B Q3_K_S model as `q40b-q3k` on port
-#: 8081 at 65,536 ctx. Two consequences this file must respect:
+#: vllm-5090.service serving the 27B Q6_K model as `q27b-q6k` on port
+#: 8081 at 262,144 ctx. Two consequences this file must respect:
 #:
 #:   1. The old rung would have pointed shaping at a service that is not
 #:      running, and worse, an operator "fixing" it by starting ollama would
@@ -350,7 +350,7 @@ SHAPE_NOT_LANES = {
         "the 5090's ollama is stopped and disabled by the owner; starting it "
         "would compete with production vllm-q3tensor-5090.service for VRAM",
     "http://203.0.113.10:8081":
-        "production 40B vLLM (q40b-q3k, 65k ctx); the owner requires "
+        "production vLLM on the 5090 (served id q27b-q6k); the owner requires "
         "coordination before any interruption or added load, and it speaks the "
         "OpenAI API rather than /api/generate",
     # MEASURED 2026-12-01: the 5080's vLLM was cleared by the owner's own

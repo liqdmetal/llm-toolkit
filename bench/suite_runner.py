@@ -160,7 +160,7 @@ def run_mmlu(args, key):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--base-url", required=True)
-    ap.add_argument("--model", default="q40b-q3k")
+    ap.add_argument("--model", default="q27b-q6k")
     ap.add_argument("--tag", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--n-ifeval", type=int, default=200)
