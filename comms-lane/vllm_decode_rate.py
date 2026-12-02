@@ -41,6 +41,22 @@ A single-stream speed claim must name WHICH quantity it is:
                           state the max_tokens it was measured at, because the
                           number is meaningless without it.
 Conflating them is how this lab quoted 285 and 476 for one machine.
+
+EXIT CODES -- ONE PER REMEDY
+----------------------------
+A dead endpoint, a refused request and an unparseable body were one uncaught
+traceback with rc 1 and ZERO bytes on stdout, so a wrapper could not tell "the
+lane is down" from "the measurement was bad". MEASURED 2026-12-10 against a
+refused 5080 connection. Each cause now prints its own line and returns its own
+code:
+
+    0  measured
+    1  refused by the arithmetic (`decode_rate` said why: same token count, or
+       the longer run was not slower)
+    2  UNREACHABLE   -- nothing served the base URL; the lane is down
+    3  HTTP_ERROR    -- the endpoint answered and refused (status, model, auth)
+    4  UNPARSEABLE   -- the endpoint answered with something that is not a
+                        completions body (wrong path, proxy, HTML error page)
 """
 
 from __future__ import annotations
@@ -49,7 +65,39 @@ import json
 import statistics
 import sys
 import time
+import urllib.error
 import urllib.request
+
+#: Exit codes, one per remedy. See the module docstring.
+EXIT_MEASURED = 0
+EXIT_REFUSED = 1
+EXIT_UNREACHABLE = 2
+EXIT_HTTP_ERROR = 3
+EXIT_UNPARSEABLE = 4
+
+
+class MeasureFailure(Exception):
+    """A request that produced no usable reply, with the cause named.
+
+    `cause` is one of "unreachable", "http_error", "unparseable" -- never the
+    transport exception's class name, because URLError is both a refusal and a
+    timeout and the two do not share a remedy.
+    """
+
+    CODES = {
+        "unreachable": EXIT_UNREACHABLE,
+        "http_error": EXIT_HTTP_ERROR,
+        "unparseable": EXIT_UNPARSEABLE,
+    }
+
+    def __init__(self, cause: str, detail: str) -> None:
+        self.cause = cause
+        self.detail = detail
+        super().__init__("%s: %s" % (cause, detail))
+
+    @property
+    def exit_code(self) -> int:
+        return self.CODES[self.cause]
 
 
 def measure(base_url: str, model: str, prompt: str, max_tokens: int,
@@ -57,16 +105,43 @@ def measure(base_url: str, model: str, prompt: str, max_tokens: int,
     """Median (wall seconds, completion tokens) over `runs` identical requests."""
     walls: list[float] = []
     tokens = 0
-    for _ in range(runs):
+    url = base_url.rstrip("/") + "/v1/completions"
+    for completed in range(runs):
         payload = {"model": model, "prompt": prompt, "max_tokens": max_tokens,
                    "temperature": 0.0}
         request = urllib.request.Request(
-            base_url.rstrip("/") + "/v1/completions",
+            url,
             data=json.dumps(payload).encode("utf-8"),
             headers={"Content-Type": "application/json"})
         started = time.monotonic()
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            body = json.loads(response.read().decode("utf-8"))
+        # HTTPError subclasses URLError, so it is caught first: a refusal by
+        # status code and a refusal to connect are different remedies.
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                raw = response.read()
+        except urllib.error.HTTPError as exc:
+            raise MeasureFailure(
+                "http_error",
+                "HTTP %s from %s after %d of %d run(s) -- the endpoint "
+                "answered and refused, so this is a request, model or auth "
+                "fault and NOT a dead lane" % (exc.code, url, completed, runs),
+            ) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise MeasureFailure(
+                "unreachable",
+                "%s -- nothing served %s (%d of %d run(s) completed), so no "
+                "rate exists to read into a zero; probe the lane first"
+                % (exc, url, completed, runs),
+            ) from exc
+        try:
+            body = json.loads(raw.decode("utf-8", "replace"))
+        except json.JSONDecodeError as exc:
+            raise MeasureFailure(
+                "unparseable",
+                "%s answered %d B that is not a completions body (%s) after %d "
+                "of %d run(s) -- wrong path or a proxy page, not a slow model"
+                % (url, len(raw), exc, completed, runs),
+            ) from exc
         walls.append(time.monotonic() - started)
         tokens = (body.get("usage") or {}).get("completion_tokens") or tokens
     return statistics.median(walls), tokens
@@ -88,10 +163,12 @@ def decode_rate(short: tuple[float, int], long: tuple[float, int]) -> dict:
     delta_wall = long_wall - short_wall
     if delta_tokens <= 0:
         return {"decode_tok_s": None, "ttft_s": None,
+                "refusal": "no_slope",
                 "reason": "the two runs produced the same token count, so there "
                           "is no slope to measure"}
     if delta_wall <= 0:
         return {"decode_tok_s": None, "ttft_s": None,
+                "refusal": "timing_unusable",
                 "reason": "the longer run was not slower, so the timing is "
                           "unusable (clock or scheduling fault)"}
     rate = delta_tokens / delta_wall
@@ -103,6 +180,7 @@ def decode_rate(short: tuple[float, int], long: tuple[float, int]) -> dict:
         "delta_wall_s": round(delta_wall, 3),
         "naive_short": round(short_tokens / short_wall, 1),
         "naive_long": round(long_tokens / long_wall, 1),
+        "refusal": None,
         "reason": None,
     }
 
@@ -122,10 +200,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout", type=float, default=300.0)
     args = parser.parse_args(argv)
 
-    short = measure(args.base_url, args.model, args.prompt, args.short,
-                    args.runs, args.timeout)
-    long = measure(args.base_url, args.model, args.prompt, args.long,
-                   args.runs, args.timeout)
+    try:
+        short = measure(args.base_url, args.model, args.prompt, args.short,
+                        args.runs, args.timeout)
+        long = measure(args.base_url, args.model, args.prompt, args.long,
+                       args.runs, args.timeout)
+    except MeasureFailure as failure:
+        # To STDOUT, not stderr: a wrapper that reads only stdout must still be
+        # told which remedy applies, and this line is the whole result.
+        print("  UNMEASURED (%s): %s" % (failure.cause, failure.detail))
+        return failure.exit_code
     result = decode_rate(short, long)
 
     print("  max_tokens %-4d wall %.3fs tokens %d  naive %.1f tok/s"
@@ -134,8 +218,8 @@ def main(argv: list[str] | None = None) -> int:
           % (args.long, long[0], long[1], result.get("naive_long") or 0))
     print()
     if result["decode_tok_s"] is None:
-        print("  UNMEASURED: %s" % result["reason"])
-        return 1
+        print("  UNMEASURED (%s): %s" % (result["refusal"], result["reason"]))
+        return EXIT_REFUSED
     print("  DECODE      %.1f tok/s  (TTFT cancelled; %d tokens in %.3fs)"
           % (result["decode_tok_s"], result["delta_tokens"],
              result["delta_wall_s"]))
@@ -145,7 +229,7 @@ def main(argv: list[str] | None = None) -> int:
           % (abs(result["naive_long"] - result["naive_short"])
              / result["decode_tok_s"] * 100))
     print("  rate; quote one only with its max_tokens attached.")
-    return 0
+    return EXIT_MEASURED
 
 
 if __name__ == "__main__":
