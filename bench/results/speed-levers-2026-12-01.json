@@ -292,6 +292,34 @@
       "kv": "int4_per_token_head",
       "attn": "TRITON_ATTN",
       "verdict": "REJECTED (service failed to load at util .97 with 32 sequences). 16 is the ceiling on a 24 GB card at a 262,144 window; 16 already gives c16 530.4."
+    },
+    {
+      "box": "5090",
+      "weights": "W4A16 15 GB",
+      "arm": "CUDA graphs (drop --enforce-eager, capture sizes 1..32)",
+      "kv": "nvfp4",
+      "attn": "FLASHINFER",
+      "flags": "FULL_DECODE_ONLY, decode sizes [1,2,4,8,16,32], seqs 32, batched 8192",
+      "c1": 95.3,
+      "c8_agg": 682.3,
+      "c16_agg": 1217.2,
+      "c32_agg": 1812.3,
+      "pool": 540016,
+      "verdict": "ADOPTED - biggest single win of the whole exercise. The lane had been running --enforce-eager, so no graph was ever captured and every op was launched individually: c1 54.4 -> 95.3 (+75%), c8 423 -> 682, c16 826 -> 1217, c32 1605 -> 1812, pool unchanged. At 95.3 tok/s over 15 GB that is ~1,430 GB/s effective of a 1,792 GB/s rating: single stream is now at the memory wall, not launch-bound."
+    },
+    {
+      "box": "3090",
+      "weights": "W4A16 15 GB",
+      "arm": "CUDA graphs (default, breakable cudagraph)",
+      "kv": "int4_per_token_head",
+      "attn": "TRITON_ATTN",
+      "c1": 51.5,
+      "verdict": "ALREADY ON: enforce_eager=False and VLLM_USE_BREAKABLE_CUDAGRAPH=1 are set by default on this lane, so it never had the 5090's handicap. At 51.5 tok/s over 15 GB it is ~83% of the 3090's ~936 GB/s wall - little c1 headroom left regardless of software."
+    },
+    {
+      "box": "both",
+      "arm": "prefix caching (default on, measured)",
+      "verdict": "8.1x TTFT on a shared prefix: cold 5.22 s vs warm 0.65 s for a 6,850-token prompt, i.e. effective prefill 1,313 -> 10,596 tok/s. The synthetic c1/c8 harness cannot see this, but it is the single most valuable behaviour for agent traffic, which re-sends the same system prompt every turn. Never disable it."
     }
   ],
   "quality": {

@@ -26,7 +26,39 @@ The 5080 does not serve a model. Its card belongs to the operator and to games.
 | VRAM | 27,917 MiB | 22,330 MiB |
 | served name | `q27b-int4` | `q27b-fast` |
 | endpoint | `<5090-host>:8081` | `<3090-host>:8082`, tunnel `127.0.0.1:18082` |
-| decode | 54.1 tok/s c1, 419.5 tok/s at c8 | 51.4 tok/s c1, 178.5 tok/s at c8 |
+| max-num-seqs | 32 | 16 |
+| max-num-batched-tokens | 8,192 | 1,024 |
+| power limit / cap | 600 W (cap 600) | **390 W of a 480 W cap** |
+| decode | 54.1 tok/s c1, 419.5 at c8, 825.9 at c16, 1,605.1 at c32 | 50.8 tok/s c1, 312.3 at c8, 481.9 at c16, 483.4 at c32 |
+
+**The 3090's concurrency row is measured by our own harness, not carried from a
+faster config.** Its c8 read was 178.5 tok/s before `max-num-seqs` rose 4 -> 16;
+re-measured at 16 it is **312.3**, and it saturates at c16 (481.9) with c32 flat
+at 483.4. A client concurrency of 32 above a server `max-num-seqs` of 16 does not
+raise throughput — the extra twelve queue, so per-request rate halves while the
+aggregate holds. That flatness is the scheduler cap, not a card limit.
+
+**The 3090 has 90 W of unused power headroom and the serving box is already
+root.** `nvidia-smi -q` reports `power.limit` 390 W against `power.max_limit`
+480 W, and `whoami` over `ssh 3090` returns `root`, so raising it needs no new
+access. It is *not* raised: a power-limit change is a host setting, and the bar
+for it is an explicit word rather than an inference from available privilege.
+Unverified alongside it: whether 390 W actually binds. The 3090 idles at 34 W
+and its c16 arm needs a sampler run under load to say.
+
+**The 5090's service unit still carries the previous model's name.**
+`vllm-q3tensor-5090.service` describes itself as *"Qwen 40B Q3_K vLLM tensor
+core full-context service"* while serving the 27B W4A16 lane. This is the same
+class as the retired `q40b-q3k` served id, one layer down: the unit name is
+cosmetic to vLLM but it is what an operator reads first, so it is recorded as a
+known-stale label rather than silently renamed mid-run.
+
+**Both lanes were corroborated on-box, not taken from the report.** Measured
+argv matches on both hosts (`--max-num-seqs 32/8192` and `16/1024`,
+`--kv-cache-dtype nvfp4` and `int4_per_token_head`, window 262,144 on each), and
+the 5090 read **600/600 W** with SM at 2,895 MHz. The 5090's own curve is
+**unmeasured by us at this config**: it sat at 64% utilisation and 354 W
+throughout the window, so no client load was placed on it.
 
 Both parsers are on: `--reasoning-parser qwen3` and
 `--enable-auto-tool-choice --tool-call-parser qwen3_coder`. Thinking arrives in
@@ -83,27 +115,43 @@ the head was stripped.
 
 ## The knobs that actually moved throughput
 
-Everything else tried on these two lanes was flat, so this list is short on purpose.
+Four of them, in order of size. Everything else tried on these lanes was flat.
 
-`--max-num-seqs` was the single biggest win on both cards, and it was set far too
-low. Aggregate throughput went flat the moment more clients queued behind it -
-the 5090 sat at ~417 tok/s for c16 *and* c32 with `--max-num-seqs 8`, and the 3090
-at ~179 for both with 4. Raising it to 32 (5090) and 16 (3090) took c16 to 826 and
-530 respectively, with c1 unchanged and the KV pool untouched. The card was idle
-between steps, not saturated: if c16 == c32 to within noise, you are looking at a
-scheduler cap, not a hardware one. 32 sequences on the 3090 fails to load at a
-262,144 window; 16 is its ceiling.
+**CUDA graphs, by a wide margin.** The 5090 lane carried `--enforce-eager`, which
+disables graph capture entirely, so every op was launched on its own. Removing it
+(and updating the capture sizes to match the batch sizes actually in use, `[1,2,4,
+8,16,32]` instead of the stale `[1,2,4,8]`) took single-stream from 54.4 to 95.3
+tok/s, c8 423 -> 682, c16 826 -> 1217 and c32 1605 -> 1812 with the KV pool
+unchanged. At 95.3 tok/s over 15 GB of weights the card is pulling ~1,430 GB/s of
+its 1,792 GB/s rating, i.e. it is now at the memory wall rather than launch-bound.
+The 3090 never had this problem: `enforce_eager=False` plus
+`VLLM_USE_BREAKABLE_CUDAGRAPH=1` are its defaults, and at 51.5 tok/s over 15 GB it
+sits at ~83% of its own 936 GB/s wall, so it has little c1 headroom left.
 
-`--max-num-batched-tokens 8192` rides along with it (512/1024 are far too small to
-feed a 32-sequence batch).
+**`--max-num-seqs`.** Set far too low on both cards. Aggregate throughput went flat
+the moment more clients queued behind it: the 5090 sat at ~417 tok/s for c16 *and*
+c32 with `--max-num-seqs 8`, the 3090 at ~179 for both with 4. Raising it to 32 and
+16 took c16 to 826 and 530 with c1 and the pool untouched. The diagnostic that
+matters: if c16 == c32 to within noise, the scheduler is the bottleneck, not the
+card. 32 sequences on the 3090 fails to load at a 262,144 window; 16 is its
+ceiling. `--max-num-batched-tokens 8192` rides along, 512/1024 being far too small
+to feed a 32-sequence batch.
 
-Power limits are worth checking and cheap to fix where you have privileges: the
-5090 shipped at 575 W of a 600 W limit and reaches 589 W under load, while the
-3090 sits at 390 W of 480 W and cannot be raised because `nvidia-smi -pl` needs
-root that the serving account does not have.
+**Prefix caching** (on by default, and worth measuring because no synthetic c1/c8
+number shows it): on a 6,850-token shared prefix, cold 5.22 s vs warm 0.65 s for
+the same request - 8.1x time-to-first-token, effective prefill 1,313 -> 10,596
+tok/s. Agent traffic re-sends the same system prompt every turn, so this is the
+most valuable behaviour on the box. Never disable it.
 
-KV dtype is a capacity choice, not a speed one: fp8 is ~5% faster than nvfp4
-everywhere but halves the pool (587,202 -> 314,572 tokens), so nvfp4 stays.
+**Power limits**, cheap to fix where you have privileges: the 5090 shipped at 575 W
+of a 600 W limit and reaches 589 W under load, while the 3090 sits at 390 W of
+480 W and cannot be raised because `nvidia-smi -pl` needs root the serving account
+does not have.
+
+Two things that look like levers and are not: `--async-scheduling` is
+indistinguishable from off once graphs are on (95.4 vs 95.3 c1, 682 vs 681 c8), and
+KV dtype is a capacity choice rather than a speed one - fp8 is ~5% faster than
+nvfp4 everywhere but halves the pool (587,202 -> 314,572), so nvfp4 stays.
 
 ## Why both windows are 262,144
 
