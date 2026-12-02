@@ -81,6 +81,30 @@ arms). Note the GGUF spelling of the MTP head is `nextn` (`blk.64.nextn.*`,
 65 blocks) - `grep mtp` on a GGUF will report zero and mislead you into thinking
 the head was stripped.
 
+## The knobs that actually moved throughput
+
+Everything else tried on these two lanes was flat, so this list is short on purpose.
+
+`--max-num-seqs` was the single biggest win on both cards, and it was set far too
+low. Aggregate throughput went flat the moment more clients queued behind it -
+the 5090 sat at ~417 tok/s for c16 *and* c32 with `--max-num-seqs 8`, and the 3090
+at ~179 for both with 4. Raising it to 32 (5090) and 16 (3090) took c16 to 826 and
+530 respectively, with c1 unchanged and the KV pool untouched. The card was idle
+between steps, not saturated: if c16 == c32 to within noise, you are looking at a
+scheduler cap, not a hardware one. 32 sequences on the 3090 fails to load at a
+262,144 window; 16 is its ceiling.
+
+`--max-num-batched-tokens 8192` rides along with it (512/1024 are far too small to
+feed a 32-sequence batch).
+
+Power limits are worth checking and cheap to fix where you have privileges: the
+5090 shipped at 575 W of a 600 W limit and reaches 589 W under load, while the
+3090 sits at 390 W of 480 W and cannot be raised because `nvidia-smi -pl` needs
+root that the serving account does not have.
+
+KV dtype is a capacity choice, not a speed one: fp8 is ~5% faster than nvfp4
+everywhere but halves the pool (587,202 -> 314,572 tokens), so nvfp4 stays.
+
 ## Why both windows are 262,144
 
 The 27B is a hybrid: 64 layers, of which 16 are full attention

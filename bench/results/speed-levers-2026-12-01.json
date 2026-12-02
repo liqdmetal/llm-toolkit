@@ -266,6 +266,32 @@
       "weights": "W4A16 15 GB",
       "arm": "power limit 390 -> 480W",
       "verdict": "BLOCKED: nvidia-smi -pl returns Insufficient Permissions for the unprivileged a3090 account. The 23% power headroom is real but needs a root login to unlock."
+    },
+    {
+      "box": "5090",
+      "weights": "W4A16 15 GB",
+      "arm": "draft-model spec decode (nvidia/Qwen3.5-0.8B-Qwen3.8-27B-Draft, 1.5 GB)",
+      "kv": "nvfp4",
+      "attn": "FLASHINFER",
+      "flags": "num_speculative_tokens 16",
+      "verdict": "FAILED at load: vLLM's hf_config_override rewrites any qwen3_5/qwen3_5_text config to model_type=qwen3_5_mtp, so a legitimate standalone 0.8B drafter is recast as an MTP module and standalone_ar's speculator raises ValueError: Invalid model_type qwen3_5_mtp. The drafter itself is a real 24-layer/1020-hidden LM (320 tensors), not a head."
+    },
+    {
+      "box": "5090",
+      "weights": "W4A16 15 GB",
+      "arm": "draft-model spec decode after patching the rewrite (guard: skip for ForCausalLM)",
+      "kv": "nvfp4",
+      "attn": "FLASHINFER",
+      "flags": "same, with speculative.py patched and then reverted",
+      "verdict": "FAILED deeper: the speculator's standalone prefill calls build_attn_metadata against the GDN backend and trips gdn_attn.py:764 assert self.mamba_aligned_state_indices is not None. Speculative prefill cannot build attention metadata for this hybrid's Gated DeltaNet layers in 0.34. Patch reverted to keep the venv stock."
+    },
+    {
+      "box": "3090",
+      "weights": "W4A16 15 GB",
+      "arm": "max-num-seqs 32",
+      "kv": "int4_per_token_head",
+      "attn": "TRITON_ATTN",
+      "verdict": "REJECTED (service failed to load at util .97 with 32 sequences). 16 is the ceiling on a 24 GB card at a 262,144 window; 16 already gives c16 530.4."
     }
   ],
   "quality": {
@@ -306,5 +332,9 @@
       "measured_c1": 54.8,
       "pct_of_ceiling": 56
     }
+  },
+  "spec_decode": {
+    "conclusion": "Speculative decoding does not work for this hybrid model on vLLM 0.34 by any of four routes: qwen3_5_mtp (inert: speculative_config=None, zero spec_decode counters), qwen3_5_mtp on the W4A16 lane (identical, 53.9 vs 54.1 c1), ngram (3-run medians identical to baseline), and an external 0.8B NVIDIA drafter (blocked twice: config rewrite, then GDN attention-metadata assertion).",
+    "what_would_unblock_it": "An upstream vLLM fix that (a) does not recast standalone draft configs to qwen3_5_mtp and (b) teaches the standalone_ar speculator to build GDN/mamba state indices during draft prefill."
   }
 }
