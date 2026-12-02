@@ -63,17 +63,34 @@ The confounder is on the served command line:
 --default-chat-template-kwargs {"enable_thinking":false}
 ```
 
-If vLLM merges that default into requests that omit `enable_thinking`, then
-*default* and *low* both become OFF and the only real axis is
-`enable_thinking` true/false. I could **not** confirm the merge rule: the call
-site is `entrypoints/openai/chat_completion/serving.py:207`
-(`.with_defaults(self.default_chat_template_kwargs)`), but
-`vllm/renderers/param.py` does not exist under either
-`lib/python3.12/site-packages` or `lib64/python3.12/site-packages` on that host
-— `vllm.renderers` is now split into `base.py`, `chat_utils/`, `hf.py` and
-friends. So the merge is **inferred from the method name and the call site, not
-read from its body.** That is the one open question here, and it is cheap to
-close by reading the installed `renderers` tree properly.
+**The merge rule is read, not inferred.** The call site is
+`entrypoints/openai/chat_completion/serving.py:207`:
+
+```python
+.with_defaults(self.default_chat_template_kwargs).chat_template_kwargs
+```
+
+and the body is `renderers/params.py:117` (note: `params.py`, not `param.py` —
+the plural is why this looked absent):
+
+```python
+chat_template_kwargs=merge_kwargs(
+    default_chat_template_kwargs,
+    self.chat_template_kwargs,
+),
+```
+
+with `merge_kwargs` documented as *"a shallow merge where runtime kwargs override
+keys in default kwargs"*. So the request **wins on keys it sends**, and inherits
+the server default on keys it omits.
+
+**Consequence, settled:** a request that sends only `reasoning_effort: low`
+inherits `enable_thinking: false` and runs with thinking **OFF**. On this lane,
+`low`, explicit-off, and default are **not three distinct modes** — all three
+render the same pre-closed assistant turn, and `reasoning_effort` is inert
+because the branch that reads it is never entered. Distinctness appears only when
+a client sends `enable_thinking: true`, and then effort selects one of three
+prose instructions — all with identical token-level gating.
 
 ## The repo's statement and its code disagree
 
@@ -106,17 +123,19 @@ reasoning was **≈19,800 characters** — on the order of 5,000 reasoning token
 
 Two readings, and they are not equivalent:
 
-1. That request carried `enable_thinking: true` (or equivalent), so thinking was
-   deliberately on and the cost is a policy choice.
+1. That request carried `enable_thinking: true` (or equivalent). Given the merge
+   rule above, this is the only way a request reaches this lane with thinking on
+   while the unit carries `{"enable_thinking":false}` — so this reading is now
+   the **only** one consistent with the flag being live at the time.
 2. That request predates the current unit's
    `--default-chat-template-kwargs {"enable_thinking":false}` — the unit was
-   restarted at `2026-12-02 01:05:44 CST` — so the server flag did not apply to
-   it.
+   restarted at `2026-12-02 01:05:44 CST` — so the server flag did not apply.
 
-Both are consistent with the measurements here and they have opposite remedies.
-Neither can be settled by reading files: it needs the actual request body. Until
-someone captures one, **the bench and the agent lane are not known to be matched**,
-and any latency or token comparison between them inherits that.
+Reading 1 now carries most of the weight, and it has a sharp consequence: **the
+bench and the agent lane are not measured under matched treatment.** The bench
+sends `reasoning_effort: low` and therefore runs thinking-OFF; the Hermes
+agent lane evidently runs thinking-ON. Any token or latency comparison across
+those two is comparing different amounts of work under one label.
 
 ## Matched, quality-gated follow-up for routine tool calls
 
@@ -156,5 +175,8 @@ part of the treatment, not context.
 
 ## What would change this document
 
-1. Reading the installed `vllm.renderers` tree to settle merge-vs-replace.
-2. One captured request body from the Hermes tool-call lane.
+1. One captured request body from the Hermes tool-call lane — the merge rule is
+   settled, so this is now the only open item, and it decides whether the agent
+   lane is deliberately thinking-on or was measured before the flag landed.
+2. The 3090's own `--default-chat-template-kwargs` value, which the same
+   comparison needs and which my probe did not return cleanly.
