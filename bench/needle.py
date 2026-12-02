@@ -11,7 +11,7 @@ OPENAI_API_KEY environment variable and never printed.
 
 Usage:
     python bench/needle.py --base-url http://127.0.0.1:8081/v1/chat/completions \
-        --model q27b-q6k --api-key-file /path/to/key --target-tokens 240000
+        --model q27b-int4 --api-key-file /path/to/key --target-tokens 240000
 """
 import argparse
 import json

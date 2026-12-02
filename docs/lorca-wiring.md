@@ -27,7 +27,7 @@ Lorca reads `%USERPROFILE%\.lorca\credentials.json`. A custom lane lives under
   "api": "chat-completions",
   "base_url": "http://<5090-host>:8081/v1",
   "api_key": "<server key>",
-  "models": [{"id": "q27b-q6k", "context_window": 262144, "images": false}],
+  "models": [{"id": "q27b-int4", "context_window": 262144, "images": false}],
   "created_at": 0
 }
 ```
@@ -60,13 +60,13 @@ providers:
   q38:
     api: http://<5090-host>:8081/v1
     name: 5090 (27B Q6_K 262k nvfp4KV)
-    default_model: q27b-q6k
+    default_model: q27b-int4
     context_length: 262144
     api_key: ${HERMES_PROVIDER_Q38_API_KEY}
     api_mode: chat_completions
 model:
   aliases:
-    local: {provider: q38, model: q27b-q6k}
+    local: {provider: q38, model: q27b-int4}
 ```
 
 Set these with `hermes config set providers.q38.context_length 262144` rather than

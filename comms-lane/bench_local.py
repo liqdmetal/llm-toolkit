@@ -37,7 +37,7 @@ import urllib.request
 #
 # BOTH LOCAL CARDS SERVE vLLM NOW, and this roster said ollama. MEASURED
 # 2026-12-09 through the real endpoints: the 5090 answers `/v1/models` as
-# `q27b-q6k` and decodes at 54.3 tok/s (median of 4, drift 0.4%); the 3090
+# `q27b-int4` (W4A16 safetensors) and decodes at 54.1 tok/s; the 3090
 # answers as `q27b-fast` and decodes at 49.4 tok/s (drift 3.0%). Their ollama
 # daemons still run and are now STARVED -- the 3090's `qwen3.5:27b` holds
 # 0.27 GB of 19.45 GB on the GPU and decodes at 2.9 tok/s because vLLM pins
@@ -57,7 +57,7 @@ LANE_KEY_ENV_PREFIX = "BENCH_LANE_KEY_"
 LANES = [
     # name,          base url,                        model,            kind
     ("nous",         "http://127.0.0.1:8099",         "upstage/solar-mini-4-5", "openai"),
-    ("l5090-vllm",   "http://203.0.113.10:8081",     "q27b-q6k",       "openai"),
+    ("l5090-vllm",   "http://203.0.113.10:8081",     "q27b-int4",      "openai"),
     ("l3090-vllm",   "http://203.0.113.11:8080",     "q27b-fast",      "openai"),
 ]
 
