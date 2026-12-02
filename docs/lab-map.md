@@ -8,7 +8,7 @@ outside this repo.
 
 | role | machine | what runs on it |
 |---|---|---|
-| big lane | RTX 5090, 32 GB | vLLM: 27B Q6_K at 262,144 with NVFP4 KV |
+| big lane | RTX 5090, 32 GB | vLLM: 27B W4A16 at 262,144 with NVFP4 KV |
 | second lane | RTX 3090, 24 GB | vLLM: 27B at 262,144 with int4 KV |
 | operator box | RTX 5080, 16 GB, Windows | Hermes Agent, Lorca, MCP bridges, OpenDecider (CPU) |
 
@@ -19,19 +19,58 @@ The 5080 does not serve a model. Its card belongs to the operator and to games.
 | | 5090 | 3090 |
 |---|---|---|
 | engine | vLLM 0.34 | vLLM 0.34 |
-| weights | 27B Q6_K GGUF, 21 GB | 27B W4A16 safetensors, 15 GB |
+| weights | 27B W4A16 safetensors, 15 GB | 27B W4A16 safetensors, 15 GB |
 | window | 262,144 | 262,144 |
 | KV dtype | nvfp4 | int4_per_token_head |
-| KV pool | 335,544 tokens | 279,240 tokens |
-| VRAM | 30,425 MiB | 22,330 MiB |
-| served name | `q27b-q6k` | `q27b-fast` |
+| KV pool | 587,202 tokens | 279,240 tokens |
+| VRAM | 27,917 MiB | 22,330 MiB |
+| served name | `q27b-int4` | `q27b-fast` |
 | endpoint | `<5090-host>:8081` | `<3090-host>:8082`, tunnel `127.0.0.1:18082` |
-| decode | not measured on these weights | 50.8 tok/s at c1 |
+| decode | 54.1 tok/s c1, 419.5 tok/s at c8 | 51.4 tok/s c1, 178.5 tok/s at c8 |
 
 Both parsers are on: `--reasoning-parser qwen3` and
 `--enable-auto-tool-choice --tool-call-parser qwen3_coder`. Thinking arrives in
 `message.reasoning` on vLLM 0.34 (older builds use `reasoning_content`), and tool
 calls arrive structured.
+
+## Why the 5090 serves 4-bit weights
+
+Both 27B checkpoints in the lab are the same family and the same tokenizer; the
+difference is the weight format. Measured on one harness (greedy, 256 new
+tokens, wikitext-2 test for quality):
+
+| 5090, window 262,144, NVFP4 KV | Q6_K GGUF 21 GB | W4A16 15 GB |
+|---|---|---|
+| decode c1 | 56.2 tok/s | 54.1 tok/s |
+| decode c8 aggregate | 158.8 tok/s | 419.5 tok/s |
+| cold prefill | 3,139 tok/s | 3,631 tok/s |
+| KV pool | 335,544 tokens | 587,202 tokens |
+| concurrent 262k requests | 1.28x | 2.24x |
+| perplexity (30,214 tokens) | 4.9688 | 5.2139 (+4.93%) |
+
+The 4-bit arm is slower at batch 1 (dequant has nothing to amortise) and 2.6x
+faster at batch 8, and it keeps the whole 262,144 window because 6 GB of weights
+turn into KV. That trade favours the lane's actual job - many parallel agent
+sessions - so it is the default.
+
+The W4A16 checkpoint needs `vllm_quantpack` 0.1.10 on `PYTHONPATH`: it stores
+`embed_tokens` as `weight_packed`, and stock vLLM 0.34 has no such parameter
+(`ValueError: There is no module or parameter named 'embed_tokens.weight_packed'`).
+The plugin registers through the `vllm.general_plugins` entry point.
+
+Reverting is one file: the drop-in
+`/etc/systemd/system/vllm-q3tensor-5090.service.d/pcoff.conf` points at the
+launch script, and `.bak-gguf` beside it restores the GGUF lane.
+
+## Spec decode does not work on this model, in vLLM 0.34
+
+Two methods were tried on a lane that carries a real MTP head. `qwen3_5_mtp`
+with 2 draft tokens produced byte-identical output and no throughput change,
+and `/metrics` exposed no `spec_decode_*` counters. `ngram` behaved the same:
+three-run medians matched the baseline exactly (48.1 echo / 51.4 rivers in both
+arms). Note the GGUF spelling of the MTP head is `nextn` (`blk.64.nextn.*`,
+65 blocks) - `grep mtp` on a GGUF will report zero and mislead you into thinking
+the head was stripped.
 
 ## Why both windows are 262,144
 

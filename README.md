@@ -9,11 +9,11 @@ Hermes.
 
 | | RTX 5090, 32 GB | RTX 3090, 24 GB |
 |---|---|---|
-| model | 27B, Q6_K GGUF | 27B, int4 W4A16 |
+| model | 27B, int4 W4A16 | 27B, int4 W4A16 |
 | window | 262,144 | 262,144 |
 | KV dtype | nvfp4 | int4 |
-| pool | 335,544 tokens | 279,240 tokens |
-| decode | — | 50.8 tok/s (c1) |
+| pool | 587,202 tokens | 279,240 tokens |
+| decode | 54.1 tok/s (c1), 419.5 (c8) | 51.4 tok/s (c1), 178.5 (c8) |
 
 Both run vLLM with the reasoning parser and the tool-call parser on, so
 reasoning arrives in its own field and tool calls come back structured. The
