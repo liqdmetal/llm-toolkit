@@ -343,6 +343,68 @@ def placeholder_address_reason(url):
         return "unspecified address %s -- dials this host, not a peer" % ip
     return None
 
+
+def protocol_mismatch_reason(url, timeout: float) -> str | None:
+    """Why this host is UP but cannot answer an ollama listing, or None.
+
+    MEASURED 2026-12-10 on this fleet, the defect this closes: `_installed_models`
+    reads `/api/tags` and returns None for both an HTTPError and a URLError, so
+    every rung that could not be listed published the same words:
+
+        http://192.168.1.124:8082 listing unreadable (cannot tell whether
+            'q27b-fast' is present)
+
+    That host is a LIVE vLLM server. Measured in the same run, one dial apart:
+
+        http://192.168.1.124:8082/api/tags    404     (not an ollama)
+        http://192.168.1.124:8082/v1/models  200     (serving)
+        http://127.0.0.1:8000/api/tags       URLError (nothing bound at all)
+
+    A wrong-protocol server and a dead daemon have opposite remedies -- point the
+    rung at a lane that speaks this protocol, versus restart the daemon -- and
+    "listing unreadable" served both, exactly as it did for the placeholder case
+    this file already separates.
+
+    CALLED ONLY AFTER `/api/tags` HAS ALREADY FAILED, so a healthy ollama costs no
+    extra request. `/v1/models` is a listing endpoint like the others: it reads
+    state, loads nothing, and cannot evict the model this is meant to protect.
+
+    THE DISCRIMINATOR IS A 404, NOT A 200, AND MEASUREMENT IS WHY. The first draft
+    of this function asked only "does /v1/models answer 200" and immediately
+    flagged a GENUINE ollama: `http://192.168.1.124:11434/v1/models` answers 200,
+    because ollama itself serves an OpenAI-compatible surface beside /api/tags.
+    Measured, all four in one run:
+
+        :8082/api/tags   404  + /v1/models 200   -> wrong protocol (real vLLM)
+        :11434/api/tags  200  + /v1/models 200   -> fine, never reaches here
+        :8000/api/tags   refused                 -> dead daemon (not a mismatch)
+        :9/api/tags      refused                 -> dead daemon (not a mismatch)
+
+    So the fact that separates the two remedies is that `/api/tags` returned
+    HTTP 404 -- a live HTTP server with no such route -- while a dead daemon
+    refuses the CONNECTION and never answers with a status at all.
+    """
+    base = (url or "").rstrip("/")
+    if not base:
+        return None
+    try:
+        with urllib.request.urlopen(base + "/api/tags", timeout=timeout):
+            return None          # it listed fine; nothing to explain
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            return None          # 401/403/5xx are not "wrong protocol"
+    except (urllib.error.URLError, OSError, ValueError):
+        return None              # connection refused: a dead daemon, not this
+    try:
+        with urllib.request.urlopen(base + "/v1/models", timeout=timeout) as r:
+            status = getattr(r, "status", None) or r.getcode()
+    except (urllib.error.URLError, urllib.error.HTTPError, OSError, ValueError):
+        return None
+    if status != 200:
+        return None
+    return ("answers /v1/models with 200 but /api/tags with 404, so this lane "
+            "speaks the OpenAI API rather than ollama's /api/tags")
+
 #: Hosts that are deliberately NOT shaping lanes, with the reason. Kept as data
 #: so a future edit has to argue with the fleet rather than rediscover it.
 SHAPE_NOT_LANES = {
@@ -497,6 +559,25 @@ def resolve_lane(model: str | None = None, ollama: str | None = None,
                     f"{where} is never dialled: {why} -- this rung carries no "
                     f"routable address, so {wanted!r} was never looked for "
                     f"(not a down daemon; point the rung at a real host)")
+                continue
+            # A HOST THAT IS UP BUT SPEAKS ANOTHER PROTOCOL IS NOT A DEAD ONE.
+            # MEASURED 2026-12-10: /api/tags on the live vLLM lane returns 404
+            # while /v1/models on the same host returns 200; a host with nothing
+            # bound raises URLError on both. Both used to publish "listing
+            # unreadable" -- opposite remedies in one sentence.
+            #
+            # NOT ASKED WHEN A PROBER WAS INJECTED: an injected prober means
+            # "do not touch the network", the same contract this function already
+            # honours on both passes. A second dial that ignored it would make a
+            # hermetic unit test reach the LAN, which is the defect 8fe5021 and
+            # its warm-pass twin closed.
+            speaking = (None if prober is not None
+                        else protocol_mismatch_reason(where, timeout))
+            if speaking:
+                attempts.append(
+                    f"{where} is UP but not an ollama: {speaking} -- "
+                    f"{wanted!r} was never looked for (not a down daemon; "
+                    f"point the rung at a lane that serves /api/tags)")
                 continue
             attempts.append(f"{where} listing unreadable (cannot tell whether "
                             f"{wanted!r} is present)")
