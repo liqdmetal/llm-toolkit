@@ -155,6 +155,41 @@
       "kv": "int4_per_token_head",
       "attn": "TRITON_ATTN",
       "verdict": "FAILED: 4.45 GiB KV needed, 3.87 GiB available. Batched 1024 is the maximum that keeps the full window; 8192 also fails. The prefill chunk size and the context window are one budget on this card."
+    },
+    {
+      "box": "5090",
+      "weights": "Q4_K_M MTP GGUF 18.50 GB (65 blocks, 4 nextn tensors)",
+      "arm": "quality-preserving 4-bit GGUF",
+      "kv": "nvfp4",
+      "attn": "FLASHINFER",
+      "flags": "util .93, batched 4096, window 262144, eager, cutedsl GDN, Q3-only env hooks disabled, tokenizer /home/models/q27b",
+      "c1": 54.8,
+      "c1_runs": [
+        54.8,
+        54.9,
+        54.8
+      ],
+      "c8_agg": 195.4,
+      "prefill_tok_s": 3048,
+      "pool": 487587,
+      "vram_mib": 30305,
+      "concurrency_at_262k": 1.86,
+      "ppl_wikitext2_30214": 4.9897,
+      "verdict": "the middle option: +0.42% perplexity over Q6_K (vs +4.93% for W4A16), c8 195 = 1.23x the Q6_K but 2.1x under the W4A16, pool 1.45x Q6_K. Carries a real MTP head (64+1 blocks, blk.64.nextn.*) which vLLM does not use."
+    },
+    {
+      "box": "5090",
+      "weights": "W4A16 safetensors 15 GB + vllm_quantpack",
+      "arm": "spec decode qwen3_5_mtp x2",
+      "kv": "nvfp4",
+      "attn": "FLASHINFER",
+      "c1": 53.9,
+      "c1_runs": [
+        53.9,
+        53.9,
+        53.4
+      ],
+      "verdict": "INERT (third confirmation): 0 spec_decode counters, and the startup log shows speculative_config=None - vLLM dropped the flag rather than using it. No speed change."
     }
   ],
   "quality": {
@@ -162,7 +197,8 @@
     "5090_q6k_gguf_ppl": 4.9688,
     "5090_w4a16_ppl": 5.2139,
     "delta_pct": 4.93,
-    "note": "Both models share a tokenizer, so token counts are identical (30,214) and the comparison is like-for-like. 4.9% is a real regression, smaller than the IQ4_XS-vs-Q3_K arm measured earlier (+8.41%)."
+    "note": "All three 5090 checkpoints scored on the identical corpus and tokenizer (30,214 tokens): Q6_K GGUF 4.9688, Q4_K_M MTP GGUF 4.9897 (+0.42%), W4A16 5.2139 (+4.93%). The Q4_K_M file is the only one that gives near-Q6_K quality with a smaller footprint.",
+    "5090_q4km_mtp_ppl": 4.9897
   },
   "ceilings": {
     "5090_q6k": {
@@ -186,6 +222,13 @@
       "tok_s_ceiling": 62,
       "measured_c1": 51.4,
       "pct_of_ceiling": 83
+    },
+    "5090_q4km_mtp": {
+      "bandwidth_gbs": 1792,
+      "weights_gb": 18.5,
+      "tok_s_ceiling": 97,
+      "measured_c1": 54.8,
+      "pct_of_ceiling": 56
     }
   }
 }
