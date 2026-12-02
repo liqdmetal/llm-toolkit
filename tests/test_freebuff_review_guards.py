@@ -12,8 +12,41 @@ from unittest import mock
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "comms-lane"))
-import vllm_baseline as bench
+_LANE = Path(__file__).resolve().parents[1] / "comms-lane"
+_PATH_AT_IMPORT = list(sys.path)
+
+
+#: Import the lane module ONCE, as the shared `vllm_baseline` entry, and put
+#: ``sys.path`` back afterwards. The original bug was the module-scope
+#: ``sys.path.insert`` that was never undone: collection happens once, before
+#: any other test runs, so the extra path entry survived the whole session and
+#: every later test resolved imports through it.
+#:
+#: WHAT NOT TO DO, measured: loading the same source a second time under a
+#: private name (``spec_from_file_location``) also removes the path residue, but
+#: it creates a SECOND module object with its own module-level state. Two copies
+#: of the lane module disagree about that state, and it turned one suite failure
+#: into two -- test_pool_startup_is_outside_the_coverage_window began failing in
+#: the full suite, because it reasons about timing state the private copy had
+#: reset. One shared module, no leftover path: that is the whole fix.
+_saved_path = list(sys.path)
+try:
+    sys.path.insert(0, str(_LANE))
+    import vllm_baseline as bench
+finally:
+    sys.path[:] = _saved_path
+
+_PATH_AFTER_IMPORT = sys.path[:]
+
+
+def test_the_module_scope_load_leaves_no_import_state_behind():
+    """Importing this file must not change the process for every later test."""
+    assert _PATH_AFTER_IMPORT == _PATH_AT_IMPORT, (
+        "loading the lane module changed sys.path for later tests: %r"
+        % [e for e in _PATH_AFTER_IMPORT if e not in _PATH_AT_IMPORT])
+    assert sys.modules.get("vllm_baseline") is bench, (
+        "the lane module must be the single shared 'vllm_baseline' entry, not a "
+        "private second copy with its own module-level state")
 
 
 def _args():
