@@ -1,0 +1,191 @@
+{
+  "harness": {
+    "note": "Same client for every arm: greedy (temperature 0), 256 new tokens, prompt 'Write a numbered list of facts about rivers.'; cold prefill uses a uniquely seeded ~28-42k filler prompt so the prefix cache cannot serve it; c8 = 8 concurrent identical requests, aggregate tok/s. Repeat arms use 3 runs and report the median, because a single shot taken straight after a restart reads ~15% low (measured: 41.7 vs 48.1 on the same binary).",
+    "engines": {
+      "5090": "vLLM 0.34.0, flashinfer 0.7.3, triton 3.8.0",
+      "3090": "vLLM 0.34.0, flashinfer 0.7.3"
+    },
+    "model": "Qwen3.5 27B hybrid (64 layers, full_attention_interval 4, head_dim 256, 4 KV heads)"
+  },
+  "arms": [
+    {
+      "box": "5090",
+      "weights": "Q6_K GGUF 21 GB",
+      "arm": "baseline",
+      "kv": "nvfp4",
+      "attn": "FLASHINFER",
+      "flags": "eager, batched 2048, util .95, window 262144",
+      "c1": 56.3,
+      "c2_agg": 75.2,
+      "c8_agg": 159.2,
+      "prefill_tok_s": 3139,
+      "pool": 335544,
+      "vram_mib": 30425,
+      "verdict": "reference"
+    },
+    {
+      "box": "5090",
+      "weights": "Q6_K GGUF 21 GB",
+      "arm": "cuda graphs, batched 8192, window 204800",
+      "kv": "nvfp4",
+      "attn": "FLASHINFER",
+      "flags": "graphs captured (log-confirmed), batched 8192, util .95",
+      "c1": 57.0,
+      "c8_agg": 159.8,
+      "prefill_tok_s": 3139,
+      "pool": 256648,
+      "vram_mib": 28627,
+      "verdict": "no gain (+1.2% c1, noise); costs 57k of context - reverted"
+    },
+    {
+      "box": "5090",
+      "weights": "Q6_K GGUF 21 GB",
+      "arm": "eager, batched 4096, util .96",
+      "kv": "nvfp4",
+      "attn": "FLASHINFER",
+      "flags": "known-good config after the graph revert",
+      "c1": 56.3,
+      "c8_agg": 159.3,
+      "prefill_tok_s": 3042,
+      "pool": 309329,
+      "vram_mib": 29159,
+      "verdict": "adopted (still the live default)"
+    },
+    {
+      "box": "5090",
+      "weights": "Q6_K GGUF 21 GB",
+      "arm": "gdn prefill = flashinfer",
+      "kv": "nvfp4",
+      "attn": "FLASHINFER",
+      "c1": 32.1,
+      "c8_agg": 84.5,
+      "prefill_tok_s": 869,
+      "verdict": "3.5x WORSE than triton - rejected"
+    },
+    {
+      "box": "5090",
+      "weights": "Q6_K GGUF 21 GB",
+      "arm": "gdn prefill = cutedsl",
+      "kv": "nvfp4",
+      "attn": "FLASHINFER",
+      "c1": 56.2,
+      "prefill_tok_s": 3028,
+      "verdict": "identical to triton (same kernel underneath) - no reason to change"
+    },
+    {
+      "box": "5090",
+      "weights": "Q6_K GGUF 21 GB",
+      "arm": "torch.compile mode 1",
+      "kv": "nvfp4",
+      "attn": "FLASHINFER",
+      "flags": "no --enforce-eager, mode 1, batched 4096",
+      "c1": 56.9,
+      "c8_agg": 159.5,
+      "prefill_tok_s": 3085,
+      "pool": 309329,
+      "verdict": "no gain (+1%) for minutes of compile per restart - reverted"
+    },
+    {
+      "box": "5090",
+      "weights": "Q6_K GGUF 21 GB",
+      "arm": "kv ultraquant_4bit + attn ULTRAQUANT",
+      "kv": "ultraquant_4bit",
+      "attn": "ULTRAQUANT",
+      "flags": "util .96 then .90, batched 2048",
+      "verdict": "REJECTED: engine loads, then the prefill rotation OOMs (q_rot = query.float32 @ PiT needs 72 MiB with 523 MiB free; failed again with ~2 GB more headroom). Also forces FlashAttention<3."
+    },
+    {
+      "box": "5090",
+      "weights": "W4A16 safetensors 15 GB + vllm_quantpack 0.1.10",
+      "arm": "4-bit weights on the 5090",
+      "kv": "nvfp4",
+      "attn": "FLASHINFER",
+      "flags": "util .90, batched 4096, window 262144, eager, PYTHONPATH=/home/qp-5090",
+      "c1": 54.1,
+      "c1_runs": [
+        54.0,
+        54.1,
+        54.3
+      ],
+      "c8_agg": 419.5,
+      "prefill_tok_s": 3631,
+      "pool": 587202,
+      "vram_mib": 28701,
+      "concurrency_at_262k": 2.24,
+      "ppl_wikitext2_30214": 5.2139,
+      "verdict": "MEASURED, NOT ADOPTED: 2.64x batch throughput, 1.75x KV pool, +16% prefill, c1 flat-to-slightly-worse, for +4.93% perplexity. Requires the quantpack plugin (checkpoint packs embed_tokens as weight_packed, which stock vLLM 0.34 rejects)."
+    },
+    {
+      "box": "3090",
+      "weights": "W4A16 safetensors 15 GB",
+      "arm": "baseline (recovered from 22h outage)",
+      "kv": "int4_per_token_head",
+      "attn": "TRITON_ATTN",
+      "flags": "eager off (graphs on), batched 1024, util .97, window 262144",
+      "c1": 51.4,
+      "c8_agg": 178.5,
+      "prefill_tok_s": 1162,
+      "verdict": "reference (c1 median of 3 runs; single shots vary 47-52)"
+    },
+    {
+      "box": "3090",
+      "weights": "W4A16 safetensors 15 GB",
+      "arm": "spec decode qwen3_5_mtp x2",
+      "kv": "int4_per_token_head",
+      "attn": "TRITON_ATTN",
+      "c1": 51.6,
+      "c8_agg": 178.8,
+      "prefill_tok_s": 1167,
+      "verdict": "INERT: output byte-identical, zero speed change, /metrics exposes no spec_decode counters - removed"
+    },
+    {
+      "box": "3090",
+      "weights": "W4A16 safetensors 15 GB",
+      "arm": "spec decode ngram (prompt_lookup 2-4, 4-5 draft tokens)",
+      "kv": "int4_per_token_head",
+      "attn": "TRITON_ATTN",
+      "c1": 48.1,
+      "c1_rivers": 51.4,
+      "verdict": "NO GAIN: 3-run medians are identical to baseline (48.1 echo / 51.4 rivers in BOTH arms). An earlier single shot suggested +16%, which was cold-start variance. Dropped."
+    },
+    {
+      "box": "3090",
+      "weights": "W4A16 safetensors 15 GB",
+      "arm": "batched 4096 at window 262144",
+      "kv": "int4_per_token_head",
+      "attn": "TRITON_ATTN",
+      "verdict": "FAILED: 4.45 GiB KV needed, 3.87 GiB available. Batched 1024 is the maximum that keeps the full window; 8192 also fails. The prefill chunk size and the context window are one budget on this card."
+    }
+  ],
+  "quality": {
+    "corpus": "wikitext-2 raw test split, first 120,000 chars = 30,214 tokens, scored through /v1/completions with echo+logprobs (mean NLL over prompt tokens)",
+    "5090_q6k_gguf_ppl": 4.9688,
+    "5090_w4a16_ppl": 5.2139,
+    "delta_pct": 4.93,
+    "note": "Both models share a tokenizer, so token counts are identical (30,214) and the comparison is like-for-like. 4.9% is a real regression, smaller than the IQ4_XS-vs-Q3_K arm measured earlier (+8.41%)."
+  },
+  "ceilings": {
+    "5090_q6k": {
+      "bandwidth_gbs": 1792,
+      "weights_gb": 21,
+      "tok_s_ceiling": 85,
+      "measured_c1": 56.2,
+      "pct_of_ceiling": 66
+    },
+    "5090_w4a16": {
+      "bandwidth_gbs": 1792,
+      "weights_gb": 15,
+      "tok_s_ceiling": 119,
+      "measured_c1": 54.1,
+      "pct_of_ceiling": 45,
+      "note": "c1 sits further below its own ceiling than the GGUF does - the int4 GEMM dequant tax shows up exactly where there is no batch to amortise it"
+    },
+    "3090": {
+      "bandwidth_gbs": 936,
+      "weights_gb": 15,
+      "tok_s_ceiling": 62,
+      "measured_c1": 51.4,
+      "pct_of_ceiling": 83
+    }
+  }
+}
