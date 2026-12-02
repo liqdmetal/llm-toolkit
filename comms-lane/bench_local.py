@@ -25,17 +25,59 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import statistics
+import threading
+import time
 import urllib.error
 import urllib.request
 
 # The lanes, as probed. `kind` decides how the rate is obtained.
+#
+# BOTH LOCAL CARDS SERVE vLLM NOW, and this roster said ollama. MEASURED
+# 2026-12-09 through the real endpoints: the 5090 answers `/v1/models` as
+# `q27b-q6k` and decodes at 54.3 tok/s (median of 4, drift 0.4%); the 3090
+# answers as `q27b-fast` and decodes at 49.4 tok/s (drift 3.0%). Their ollama
+# daemons still run and are now STARVED -- the 3090's `qwen3.5:27b` holds
+# 0.27 GB of 19.45 GB on the GPU and decodes at 2.9 tok/s because vLLM pins
+# 22.6 of the card's 24.5 GiB. So an ollama row here measures the leftover
+# process, not the card, and reports the two fastest machines on this desk as
+# slow. Worse, both vLLM lanes are key-gated, so the old roster made the bench
+# print **FAILED** for two serving cards -- the same word a crashed daemon
+# renders as, while ROUTING.md already states that a 401 is not a down lane.
+#
+# Addresses stay RFC 5737 placeholders because this file is committed and the
+# real LAN addresses are redacted by design. The override is the idiom
+# `fleet_probe` already uses, so a measurement can name the host it dialled
+# without the repo carrying it.
+LANE_URL_ENV_PREFIX = "BENCH_LANE_URL_"
+LANE_KEY_ENV_PREFIX = "BENCH_LANE_KEY_"
+
 LANES = [
     # name,          base url,                        model,            kind
     ("nous",         "http://127.0.0.1:8099",         "upstage/solar-mini-4-5", "openai"),
-    ("l5090-ollama", "http://203.0.113.10:11434",    "qwen2.5:7b",     "ollama"),
-    ("l3090-ollama", "http://203.0.113.11:11434",    "qwen3.5:27b",    "ollama"),
+    ("l5090-vllm",   "http://203.0.113.10:8081",     "q27b-q6k",       "openai"),
+    ("l3090-vllm",   "http://203.0.113.11:8080",     "q27b-fast",      "openai"),
 ]
+
+
+def lane_env_name(lane_name, prefix):
+    """`l5090-vllm` -> `BENCH_LANE_URL_L5090_VLLM`. Same shape as fleet_probe."""
+    return prefix + lane_name.upper().replace("-", "_")
+
+
+def lane_target(lane):
+    """(base, api_key) for one lane, with the env override applied.
+
+    The key is read from the environment and never written into the receipt: a
+    vLLM lane behind `--api-key` answers 401 without it, and a receipt carrying
+    the key would be the one file nobody expects to hold a credential.
+    """
+    name, base, _model, _kind = lane
+    base = (os.environ.get(lane_env_name(name, LANE_URL_ENV_PREFIX)) or base).rstrip("/")
+    key = (os.environ.get(lane_env_name(name, LANE_KEY_ENV_PREFIX)) or "").strip() or None
+    return base, key
 
 # One deterministic prompt. Short, so prefill is dominated by the model, and
 # long output, so decode noise averages out.
@@ -44,10 +86,12 @@ PROMPT = ("Write exactly ten numbered lines. Each line must be a single short "
 NUM_PREDICT = 128
 
 
-def _post(url, payload, timeout=300):
+def _post(url, payload, timeout=300, api_key=None):
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = "Bearer " + api_key
     req = urllib.request.Request(
-        url, data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json"})
+        url, data=json.dumps(payload).encode(), headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8", "replace"))
 
@@ -127,7 +171,7 @@ def ollama_residency(base):
     return rows
 
 
-def openai_once(base, model):
+def openai_once(base, model, api_key=None):
     """No server timings, so the rate is a wall clock over usage tokens.
 
     Stated as the weaker measurement it is: it includes network and scheduling
@@ -139,7 +183,7 @@ def openai_once(base, model):
     d = _post(url, {"model": model,
                     "messages": [{"role": "user", "content": PROMPT}],
                     "max_tokens": NUM_PREDICT, "temperature": 0,
-                    "stream": False})
+                    "stream": False}, api_key=api_key)
     elapsed = time.time() - started
     usage = d.get("usage") or {}
     # Same rule as ollama_once: a reply carrying no usage block reports an
@@ -180,9 +224,148 @@ def openai_once(base, model):
     }
 
 
+def vllm_residency(base, api_key=None):
+    """The KV pool a vLLM engine leaves room for, or None if it did not answer.
+
+    vLLM publishes no `/api/ps` and no `size_vram`, so the ollama question has
+    no vLLM answer at all. Returning None here means THE PROBE FAILED, and the
+    caller keeps that apart from "engine reports no weights" -- the pre-existing
+    rows collapsed both into "unmeasured", so a vLLM lane could never be shown
+    to be on its card by any instrument this stack owned.
+
+    What vLLM does publish is `/metrics`: `num_gpu_blocks` and the KV dtype come
+    off `vllm:cache_config_info` and `kv_cache_usage_perc` off its own gauge.
+    MEASURED 2026-12-09 on both live lanes: 5090 728 metric lines, 128 gpu
+    blocks, KV nvfp4; 3090 763 lines, 98 gpu blocks, KV int4_per_token_head.
+    """
+    headers = {}
+    if api_key:
+        headers["Authorization"] = "Bearer " + api_key
+    try:
+        req = urllib.request.Request(base + "/metrics", headers=headers)
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            body = resp.read().decode("utf-8", "replace")
+    except Exception:                              # noqa: BLE001
+        return None
+    out = {}
+    m = re.search(r'vllm:cache_config_info\{[^}]*num_gpu_blocks="(\d+)"', body)
+    if m:
+        out["num_gpu_blocks"] = int(m.group(1))
+    m = re.search(r'vllm:cache_config_info\{[^}]*[^_a-z]cache_dtype="([^"]+)"', body)
+    if m:
+        out["kv_cache_dtype"] = m.group(1)
+    m = re.search(r"vllm:kv_cache_usage_perc\{[^}]*\}\s+([0-9.eE+-]+)", body)
+    if m:
+        out["kv_cache_usage_perc"] = float(m.group(1))
+    m = re.search(r'vllm:num_requests_running\{[^}]*\}\s+([0-9.eE+-]+)', body)
+    if m:
+        out["requests_running"] = float(m.group(1))
+    return out or None
+
+
+def concurrent_round(base, model, concurrency, api_key=None):
+    """Fire `concurrency` requests at once and report AGGREGATE throughput.
+
+    The aggregate is total tokens over the round's own wall clock, NOT the sum
+    of the per-request rates. Summing rates is the trap: two requests that each
+    ran at 45 tok/s for 2.8 s overlapped, so they delivered 89 tok/s together
+    and not 90 added to a serial timeline. When concurrency really is parallel
+    the two agree closely and the error hides; when the server serialises them
+    the summed figure doubles a rate nobody ever saw.
+
+    MEASURED 2026-12-09 on the 3090's vLLM lane (`q27b-fast`, 2 reps each,
+    128 max_tokens): c=1 48.5, c=2 89.9, c=4 168.2, c=8 170.9 aggregate tok/s,
+    while the per-request rate fell 48.5 -> 45.0 -> 42.1 -> 31.4. So the fleet's
+    throughput lever is FOUR-WIDE CONCURRENCY, worth ~3.5x, and it saturates at
+    four: c=4 and c=8 are within 1.6% of each other and the extra four requests
+    only add latency. A single-stream figure is not this lane's capacity, which
+    is why every previous bench here understated both local cards.
+    """
+    results = [None] * concurrency
+
+    def worker(i):
+        try:
+            results[i] = openai_once(base, model, api_key=api_key)
+        except Exception as exc:                   # noqa: BLE001
+            results[i] = {"error": f"{type(exc).__name__}: {exc}"}
+
+    started = time.time()
+    threads = [threading.Thread(target=worker, args=(i,))
+               for i in range(concurrency)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    wall = time.time() - started
+
+    ok = [r for r in results if r and not r.get("error")]
+    # `is not None`: a request that reported no token count contributes nothing
+    # to a total, but it must not be counted as a zero-token success either.
+    counted = [r for r in ok if r.get("decode_tokens") is not None]
+    total = sum(r["decode_tokens"] for r in counted)
+    per = [r["decode_tok_s"] for r in ok if r.get("decode_tok_s") is not None]
+    return {
+        "concurrency": concurrency,
+        "wall_s": wall,
+        "ok": len(ok),
+        "failed": concurrency - len(ok),
+        "uncounted": len(ok) - len(counted),
+        "total_tokens": total,
+        "agg_tok_s": (total / wall) if (wall and counted) else None,
+        "per_req_median": statistics.median(per) if per else None,
+        "answered": sum(1 for r in ok if r.get("answer_state") == "answered"),
+    }
+
+
+def measure_concurrency(lane, levels, reps):
+    """Aggregate throughput per stated concurrency, with the arm's own drift."""
+    name, _base, model, kind = lane
+    base, api_key = lane_target(lane)
+    row = {"lane": name, "model": model, "base_url": base,
+           "auth": "key" if api_key else "none", "arms": []}
+    for c in levels:
+        rounds = [concurrent_round(base, model, c, api_key=api_key)
+                  for _ in range(reps)]
+        agg = [r["agg_tok_s"] for r in rounds if r.get("agg_tok_s") is not None]
+        arm = {"concurrency": c, "reps": len(rounds),
+               "failed": sum(r["failed"] for r in rounds),
+               "uncounted": sum(r["uncounted"] for r in rounds)}
+        if agg:
+            arm["agg_tok_s"] = statistics.median(agg)
+            arm["agg_min"] = min(agg)
+            arm["agg_max"] = max(agg)
+            med = statistics.median(agg)
+            # Drift beside the effect. An effect the size of the drift is not a
+            # measurement, and this is the number that decides that.
+            arm["drift_pct"] = (100.0 * (max(agg) - min(agg)) / med) if med else None
+        per = [r["per_req_median"] for r in rounds
+               if r.get("per_req_median") is not None]
+        if per:
+            arm["per_req_median"] = statistics.median(per)
+        row["arms"].append(arm)
+    return row
+
+
+def render_concurrency(rows):
+    out = ["| lane | concurrency | agg tok/s | drift | per-req tok/s | failed |",
+           "|---|---|---|---|---|---|"]
+    for r in rows:
+        for a in r.get("arms", []):
+            agg = (f"{a['agg_tok_s']:.1f}" if a.get("agg_tok_s") is not None
+                   else "—")
+            drift = (f"{a['drift_pct']:.1f}%" if a.get("drift_pct") is not None
+                     else "—")
+            per = (f"{a['per_req_median']:.1f}" if a.get("per_req_median") is not None
+                   else "—")
+            out.append(f"| {r['lane']} | {a['concurrency']} | {agg} | {drift} | {per} | {a['failed']} |")
+    return "\n".join(out)
+
+
 def measure(lane, reps):
-    name, base, model, kind = lane
-    row = {"lane": name, "model": model, "kind": kind}
+    name, _base, model, kind = lane
+    base, api_key = lane_target(lane)
+    row = {"lane": name, "model": model, "kind": kind,
+           "base_url": base, "auth": "key" if api_key else "none"}
     if kind == "ollama":
         res = ollama_residency(base)
         row["residency"] = res
@@ -190,14 +373,29 @@ def measure(lane, reps):
         # server holds nothing, the probe answered with models loaded.
         row["residency_state"] = ("unprobed" if res is None
                                   else ("loaded" if res else "empty"))
-    samples, error = [], None
+    else:
+        # A FOURTH state, and the reason is this fleet: vLLM publishes no
+        # weight residency at all. Rendering that as "unmeasured" would blame
+        # the probe for a fact the engine never exposes, so a vLLM lane could
+        # never be shown to be on its card by any instrument this stack owned.
+        # What vLLM does publish is the KV pool its weights leave room for.
+        res = vllm_residency(base, api_key)
+        row["residency"] = res
+        row["residency_state"] = ("engine_reports_no_weights"
+                                  if res is not None else "unprobed")
+    samples, error, unauthorized = [], None, False
     for _ in range(reps):
         try:
             if kind == "ollama":
                 samples.append(ollama_once(base, model))
             else:
-                samples.append(openai_once(base, model))
+                samples.append(openai_once(base, model, api_key=api_key))
         except urllib.error.HTTPError as exc:
+            # A 401 PROVES THE PORT IS ALIVE. ROUTING.md states this rule for
+            # the 5090 lane and this file contradicted it: a keyed lane
+            # rendered as **FAILED**, the same word a crashed daemon renders
+            # as, so the bench called two serving cards dead.
+            unauthorized = exc.code in (401, 403)
             error = f"HTTP {exc.code}: {exc.read().decode('utf-8', 'replace')[:200]}"
             break
         except Exception as exc:                   # noqa: BLE001
@@ -205,6 +403,8 @@ def measure(lane, reps):
             break
     if error:
         row["error"] = error
+        if unauthorized:
+            row["unauthorized"] = True
         return row
     # `is not None`, not truthiness: a REAL 0.0 tok/s is a measurement, and
     # `if s.get(...)` filtered it out as falsy. MEASURED 2026-12-02: a server
@@ -239,13 +439,23 @@ def render(rows):
     out.append("| lane | model | decode tok/s | drift | prefill tok/s | on GPU |")
     out.append("|---|---|---|---|---|---|")
     for r in rows:
-        if r.get("error"):
+        if r.get("error") and r.get("unauthorized"):
+            # Not FAILED and not down: the port answered and refused us.
+            out.append(f"| {r['lane']} | {r['model']} | **needs a key** | — | — | "
+                       "lane is UP, no credential supplied |")
+            continue
             out.append(f"| {r['lane']} | {r['model']} | **FAILED** | — | — | "
                        f"{r['error'][:60]} |")
             continue
         state = r.get("residency_state")
         res = r.get("residency")
-        if state == "unprobed":
+        if state == "engine_reports_no_weights":
+            blocks = (res or {}).get("num_gpu_blocks")
+            dtype = (res or {}).get("kv_cache_dtype")
+            gpu = ("engine reports no weights; "
+                   + (f"{blocks} gpu blocks" if blocks else "no block count")
+                   + (f", KV {dtype}" if dtype else ""))
+        elif state == "unprobed":
             gpu = "unmeasured (/api/ps failed)"
         elif res is None and not state:
             # Legacy row with no state: unknown, not measured-at-zero.
@@ -291,8 +501,24 @@ def render(rows):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--reps", type=int, default=3)
+    ap.add_argument("--concurrency", default="",
+                    help="comma-separated concurrency levels, e.g. 1,2,4,8")
     ap.add_argument("--out")
     args = ap.parse_args()
+    if args.concurrency:
+        levels = [int(x) for x in args.concurrency.split(",") if x.strip()]
+        crows = [measure_concurrency(lane, levels, args.reps) for lane in LANES]
+        table = render_concurrency(crows)
+        print(table)
+        if args.out:
+            with open(args.out, "w", encoding="utf-8") as fh:
+                fh.write("# Local lane throughput at stated concurrency\n\n")
+                fh.write(f"reps={args.reps}, num_predict={NUM_PREDICT}, "
+                         "temperature=0\n\n")
+                fh.write(table + "\n\n")
+                fh.write("```json\n" + json.dumps(crows, indent=2) + "\n```\n")
+            print(f"\nwrote {args.out}")
+        return
     rows = [measure(lane, args.reps) for lane in LANES]
     table = render(rows)
     print(table)
