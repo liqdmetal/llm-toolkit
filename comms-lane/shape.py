@@ -558,6 +558,28 @@ def preflight(ollama: str | None = None, timeout: float = PROBE_TIMEOUT,
         with socket.create_connection((host, port), timeout=timeout):
             pass
     except OSError as e:
+        # An unreadable host is not one fact. MEASURED 2026-12-09: both rungs of
+        # the default ladder carry RFC 5737 documentation addresses, so calling
+        # preflight() on either printed
+        #
+        #     preflight('http://203.0.113.11:11434') -> "203.0.113.11:11434
+        #         unreachable (TimeoutError)"
+        #     preflight('http://127.0.0.1:11434')    -> "127.0.0.1:11434
+        #         unreachable (TimeoutError)"
+        #
+        # Byte-identical apart from the address, with opposite remedies: a
+        # placeholder means point the rung at a routable host, a real dead
+        # address means start the daemon. resolve_lane() was taught this
+        # distinction; preflight() -- the guard a caller reaches for BEFORE
+        # shaping -- was not, so the two functions disagreed about what an
+        # unreachable host means.
+        why = placeholder_address_reason(ollama or OLLAMA)
+        if why:
+            raise ShaperUnavailable(
+                f"{host}:{port} is never dialled: {why} -- this address carries "
+                f"no routable host, so nothing was reached and nothing was "
+                f"proven about the lane (not a down daemon; point it at a real "
+                f"host)") from e
         raise ShaperUnavailable(
             f"{host}:{port} unreachable ({e.__class__.__name__})") from e
 
