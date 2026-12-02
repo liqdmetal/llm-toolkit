@@ -190,6 +190,82 @@
         53.4
       ],
       "verdict": "INERT (third confirmation): 0 spec_decode counters, and the startup log shows speculative_config=None - vLLM dropped the flag rather than using it. No speed change."
+    },
+    {
+      "box": "5090",
+      "weights": "W4A16 15 GB",
+      "arm": "power limit 575 -> 600W",
+      "kv": "nvfp4",
+      "attn": "FLASHINFER",
+      "flags": "seqs 8, batched 4096 (config unchanged)",
+      "c1": 53.8,
+      "c8_agg": 418.9,
+      "c16_agg": 417.5,
+      "c32_agg": 415.5,
+      "prefill_tok_s": 3646,
+      "verdict": "power headroom taken (25W). c1 reads 51.9 then 53.8 warm - the 600W cap only matters under load, and 589W was observed later on the fp8 arm."
+    },
+    {
+      "box": "5090",
+      "weights": "W4A16 15 GB",
+      "arm": "max-num-seqs 32 + batched 8192",
+      "kv": "nvfp4",
+      "attn": "FLASHINFER",
+      "flags": "window 262144, util .90, eager",
+      "c1": 54.0,
+      "c8_agg": 418.8,
+      "c16_agg": 824.7,
+      "c32_agg": 1586.4,
+      "prefill_tok_s": 3509,
+      "pool": 587202,
+      "verdict": "ADOPTED. c16 was flat at ~417 with seqs 8; the scheduler cap was the bottleneck, not the card. 2.0x at c16, 3.8x at c32, pool unchanged."
+    },
+    {
+      "box": "5090",
+      "weights": "W4A16 15 GB",
+      "arm": "kv-cache-dtype fp8 at 262144",
+      "kv": "fp8",
+      "attn": "FLASHINFER",
+      "flags": "seqs 32, batched 8192",
+      "c1": 56.4,
+      "c8_agg": 439.0,
+      "c16_agg": 868.1,
+      "c32_agg": 1660.5,
+      "prefill_tok_s": 3658,
+      "pool": 314572,
+      "vram_mib": 29729,
+      "verdict": "REJECTED as default: ~5% faster than nvfp4 everywhere, but the pool halves (587,202 -> 314,572) and full-window concurrency drops 2.24x -> 1.20x. Keep nvfp4; fp8 is the pick only if raw throughput ever outweighs context capacity."
+    },
+    {
+      "box": "3090",
+      "weights": "W4A16 15 GB",
+      "arm": "max-num-seqs 4 -> 8",
+      "kv": "int4_per_token_head",
+      "attn": "TRITON_ATTN",
+      "flags": "window 262144, batched 1024",
+      "c1": 51.6,
+      "c8_agg": 333.5,
+      "c16_agg": 334.1,
+      "verdict": "ADOPTED. 1.86x at c8 (179.0 -> 333.5) with c1 untouched; the card had been idling between steps with only 4 sequences in flight."
+    },
+    {
+      "box": "3090",
+      "weights": "W4A16 15 GB",
+      "arm": "max-num-seqs 8 -> 16",
+      "kv": "int4_per_token_head",
+      "attn": "TRITON_ATTN",
+      "c1": 51.5,
+      "c8_agg": 333.4,
+      "c16_agg": 530.4,
+      "c32_agg": 532.3,
+      "vram_mib": 22702,
+      "verdict": "ADOPTED. another 1.59x at c16 (334.1 -> 530.4); still only 389W of the 390W cap and 22.7GB of 24GB."
+    },
+    {
+      "box": "3090",
+      "weights": "W4A16 15 GB",
+      "arm": "power limit 390 -> 480W",
+      "verdict": "BLOCKED: nvidia-smi -pl returns Insufficient Permissions for the unprivileged a3090 account. The 23% power headroom is real but needs a root login to unlock."
     }
   ],
   "quality": {
