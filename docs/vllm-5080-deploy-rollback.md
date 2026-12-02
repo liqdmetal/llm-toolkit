@@ -9,10 +9,50 @@ Where something is unmeasured this document says so rather than filling the gap.
 
 ## What is actually running
 
-Re-measured **2026-12-08**. The model line changed that day: the 0.5B below is
-recorded as HISTORY, and the 14B is what serves now.
+**MEASURED 2026-12-09: NOTHING. The 5080 serves no model, and the 14B block below never ran.**
 
-### Current: Qwen2.5-14B-Instruct-AWQ (since 2026-12-08)
+A previous revision of this section read "the 14B is what serves now" and listed a
+current argv, a live PID pair and a properties table measured off it. Every one of
+those claims was re-measured this run and none of them holds:
+
+| claim in the previous revision | measured 2026-12-09 | how |
+|---|---|---|
+| `127.0.0.1:8000` served `qwen25-14b-awq` | **down** — connection refused | `curl` 000; nothing bound to :8000 |
+| PID 516 (APIServer), EngineCore 636 | no such process | `pgrep -af 'vllm.entrypoints\|api_server'` in Ubuntu-24.04 |
+| VRAM **13,760 MiB** of 16,303 | **2,587 MiB**, 3 % util | `nvidia-smi` |
+| garble "12 measured, 0 unmeasured, 0 tagged" | that record is a **0.5B** run | `comms-lane/vllm_canary.py` jsonl holds six `(12,0,0)` rows, every one `qwen2.5-0.5b`; **zero** 14B records exist |
+| the 14B "serves now" | it never completed a startup | `/root/serve-14b.log`: **0** `Application startup complete`, ending in `OSError: Repo id must use alphanumeric chars ... maximum length is 96: ''` — it was launched with an empty `--model` |
+
+That last row is the one that matters. A startup that failed on an empty model
+argument cannot have produced a decode rate, a TTFT, a throughput curve or a
+garble receipt, so the properties attributed to `/root/models/qwen25-14b-awq` in
+the table below were not measured on it. They are kept below because the standing
+rule here is that a rollback target is measured rather than recalled — but they are
+now labelled with what established them, and where that was not this model the
+row says so.
+
+**The model line is also divergent on the box, three ways.** No single script is
+"the" 5080 lane:
+
+| script under /root | model it names | window / util | notes |
+|---|---|---|---|
+| `start-arm.sh` | `Qwen/Qwen2.5-0.5B-Instruct` | 2048, 0.55 | **not executable** (`-rw-r--r--`), so it has no caller |
+| `vllm-serve.sh` | `Qwen/Qwen2.5-1.5B-Instruct` | 4096 | third model again |
+| this doc, previous revision | `/root/models/qwen25-14b-awq` | 8192, 0.88 | never served |
+
+So recovery is not "run the documented argv": the documented argv failed, and the
+only runnable script on the box brings up a model two generations behind it. Until
+one of the three is chosen and receipted, this host has no lane.
+
+**And the outage is not necessarily a fault to repair.** `docs/lab-map.md`, which
+this file's own header names as the current state, says: *"The 5080 does not serve
+a model. Its card belongs to the operator and to games."* The two documents cannot
+both be right about the same card, and the earlier "Current:" framing above is the
+one with no run receipt behind it. Read together, the measured 2026-12-09 state is
+consistent with lab-map and inconsistent with this file, so it is recorded as a
+CONTENTION to resolve rather than as a lane to restart from here.
+
+### Formerly claimed as current: Qwen2.5-14B-Instruct-AWQ (NOT DEPLOYED)
 
     PID 516 (APIServer), EngineCore 636, under the keepalive wrapper
     /root/vllm-lab/bin/python -m vllm.entrypoints.openai.api_server \
@@ -26,7 +66,7 @@ recorded as HISTORY, and the 14B is what serves now.
 
 | property | value | how it was established |
 |---|---|---|
-| model | `/root/models/qwen25-14b-awq` | `/v1/models` `root` field |
+| model | `/root/models/qwen25-14b-awq` | the directory exists and `config.json` says `quant_method: awq`; **no** `/v1/models` call ever returned it |
 | source | `Qwen/Qwen2.5-14B-Instruct-AWQ` rev `539535859b135b0244c91f3e59816150c8056698` | the HF cache snapshot the copy came from |
 | quantization | **awq (4-bit)**, 48 layers | `config.json` `quantization_config.quant_method` |
 | served name | `qwen25-14b-awq` | `/v1/models` `id` field |

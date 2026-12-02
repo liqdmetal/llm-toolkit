@@ -119,9 +119,17 @@ def pre_fix_loaded_names():
     and /v1/models 200 with a readable name. It must be the denial: that is what
     makes the new arms load-bearing rather than merely descriptive.
     """
+    # The blob is UTF-8 source and carries two 0x9d bytes, which cp1252 cannot
+    # decode at all. Pinning the encoding is HARDENING, not a reproduction:
+    # MEASURED on this host 2026-12-09, locale.getpreferredencoding(False) is
+    # 'utf-8', so text=True would have decoded the blob fine here and this file
+    # passes with the kwarg removed. It is kept because the failure it prevents
+    # is real on a cp1252 host and silent when it happens: the crash leaves
+    # stdout None, which the control then reports as a missing pre-fix source
+    # rather than as a decode failure.
     source = subprocess.run(
         ["git", "-C", REPO, "cat-file", "blob", PRE_FIX_BLOB],
-        capture_output=True, text=True, check=True,
+        capture_output=True, text=True, encoding="utf-8", check=True,
     ).stdout
     assert "<loaded; name key-gated>" in source, (
         "blob %s is not the expected pre-fix source" % PRE_FIX_BLOB)
