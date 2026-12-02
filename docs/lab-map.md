@@ -39,19 +39,28 @@ Both 27B checkpoints in the lab are the same family and the same tokenizer; the
 difference is the weight format. Measured on one harness (greedy, 256 new
 tokens, wikitext-2 test for quality):
 
-| 5090, window 262,144, NVFP4 KV | Q6_K GGUF 21 GB | W4A16 15 GB |
-|---|---|---|
-| decode c1 | 56.2 tok/s | 54.1 tok/s |
-| decode c8 aggregate | 158.8 tok/s | 419.5 tok/s |
-| cold prefill | 3,139 tok/s | 3,631 tok/s |
-| KV pool | 335,544 tokens | 587,202 tokens |
-| concurrent 262k requests | 1.28x | 2.24x |
-| perplexity (30,214 tokens) | 4.9688 | 5.2139 (+4.93%) |
+| 5090, window 262,144, NVFP4 KV | Q6_K GGUF 21 GB | Q4_K_M MTP GGUF 18.5 GB | W4A16 15 GB |
+|---|---|---|---|
+| decode c1 | 56.2 tok/s | 54.8 tok/s | 54.1 tok/s |
+| decode c8 aggregate | 158.8 tok/s | 195.4 tok/s | 419.5 tok/s |
+| cold prefill | 3,139 tok/s | 3,048 tok/s | 3,631 tok/s |
+| KV pool | 335,544 tokens | 487,587 tokens | 587,202 tokens |
+| concurrent 262k requests | 1.28x | 1.86x | 2.24x |
+| perplexity (30,214 tokens) | 4.9688 | 4.9897 (+0.42%) | 5.2139 (+4.93%) |
 
 The 4-bit arm is slower at batch 1 (dequant has nothing to amortise) and 2.6x
 faster at batch 8, and it keeps the whole 262,144 window because 6 GB of weights
 turn into KV. That trade favours the lane's actual job - many parallel agent
 sessions - so it is the default.
+
+The middle column is the fallback: the Q4_K_M MTP GGUF is within half a percent
+of the Q6_K's quality and only costs 2.5 GB, but it gives up more than half the
+batch throughput, because a GGUF expands its 4-bit weights to fp16 for compute
+while the W4A16 checkpoint has a fused int4 GEMM. Switch by pointing the drop-in
+`/etc/systemd/system/vllm-q3tensor-5090.service.d/w4a16.conf` at
+`launch-q4km.sh` instead of `...-launch-w4a16.sh`, then `daemon-reload` and
+restart; the served name changes with it (`q27b-q4km-mtp`), so clients need
+re-pinning. `pcoff.conf.bak-gguf` beside it restores the Q6_K lane.
 
 The W4A16 checkpoint needs `vllm_quantpack` 0.1.10 on `PYTHONPATH`: it stores
 `embed_tokens` as `weight_packed`, and stock vLLM 0.34 has no such parameter
