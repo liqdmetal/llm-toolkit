@@ -363,6 +363,25 @@ def main(argv: list[str] | None = None) -> int:
              result["preemptions_per_request"]))
     with open(args.out, "a", encoding="utf-8") as handle:
         handle.write(json.dumps({"summary": result}) + "\n")
+    # A LIVE RUN THAT SAMPLED NOTHING IS NOT A SUCCESSFUL RUN.
+    #
+    # This path used to `return 0` unconditionally, so a sampler that
+    # observed ZERO successful reads -- endpoint refused, wrong port,
+    # exporter missing -- exited 0, and any wrapper, cron job or CI step
+    # reading 0 as "the lane is fine" was told the fleet was healthy
+    # during an outage. MEASURED 2026-12-09 against a down 5080 in one
+    # session: vllm_canary.py exited 1 while this tool exited 0, for the
+    # SAME refused connection.
+    #
+    # The condition is `sampled == 0`, not `unreachable > 0`. A window
+    # that read the endpoint and then lost it DID measure something, and
+    # its summary already carries the split; only a run with no successful
+    # read at all has nothing to report. This mirrors the `--read` path,
+    # which already treats a history with no samples as unusable.
+    # The exit code is the ONLY change: every printed line and the JSON
+    # summary are byte-identical, so existing readers see what they saw.
+    if result["samples"] and not result["sampled"]:
+        return 1
     return 0
 
 
