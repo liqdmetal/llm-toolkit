@@ -109,13 +109,29 @@ def diff(previous: dict[str, float] | None, current: dict[str, float]) -> dict:
     A counter that went DOWN means the process restarted. That is reported once,
     as `counter_reset`, and NO delta is emitted for that sample: emitting
     `max(0, cur-prev)` would hide the restart behind a plausible zero.
+
+    A counter that DISAPPEARED is not a counter that went down. `current.get(name,
+    0.0)` read a vanished series as a reading of zero, so any scrape that returned
+    fewer label sets than the one before it -- a model unloaded mid-run, a scrape
+    truncated part-way, a reader that dropped a non-finite value -- was published
+    as "the server restarted between samples". Those are opposite diagnoses: a
+    restart means discard the window, a vanished series means this one metric has
+    no reading while the rest of the window still counts. Vanished names are
+    therefore recorded in `counters_vanished` and never folded into
+    `counter_reset`, which now requires a series that is still present and lower.
     """
+    gauges = {n: current.get(n) for n in GAUGE_NAMES if n in current}
     if previous is None:
-        return {"counters": {}, "gauges": {n: current.get(n) for n in GAUGE_NAMES
-                                           if n in current}, "counter_reset": False}
-    # A reset is any DECREASE in a cumulative metric. One is enough.
-    reset = any(current.get(name, 0.0) < value
-                for name, value in previous.items() if classify(name) == "counter")
+        return {"counters": {}, "gauges": gauges, "counter_reset": False,
+                "counters_vanished": []}
+    counters_vanished = sorted(
+        name for name, value in previous.items()
+        if classify(name) == "counter" and name not in current)
+    # A reset is a counter that is STILL PRESENT and lower. A vanished series is
+    # reported separately, because absence is not a reading of zero.
+    reset = any(current[name] < previous[name]
+                for name in previous
+                if classify(name) == "counter" and name in current)
     counters: dict[str, float] = {}
     if not reset:
         for name, value in current.items():
@@ -126,8 +142,9 @@ def diff(previous: dict[str, float] | None, current: dict[str, float]) -> dict:
                 continue  # appeared mid-run: no baseline, so no delta
             counters[name] = value - before
     return {"counters": counters,
-            "gauges": {n: current.get(n) for n in GAUGE_NAMES if n in current},
-            "counter_reset": reset}
+            "gauges": gauges,
+            "counter_reset": reset,
+            "counters_vanished": counters_vanished}
 
 
 def sample_once(metrics_url: str, timeout: float) -> tuple[dict[str, float] | None, str | None]:
@@ -152,6 +169,10 @@ def summarize(records: list[dict]) -> dict:
     reachable = [r for r in records if r.get("status") == "sampled"]
     unreachable = [r for r in records if r.get("status") == "unreachable"]
     resets = [r for r in reachable if r.get("counter_reset")]
+    # A vanished series is not a restart and must not be summarised as one, but it
+    # must still be counted: a metric that stopped being exported silently zeroes
+    # every preemption and request figure below it for the rest of the window.
+    vanished = sum(len(r.get("counters_vanished") or []) for r in reachable)
     preemptions = sum(r.get("counters", {}).get("vllm:num_preemptions_total", 0.0)
                       for r in reachable)
     requests = sum(r.get("counters", {}).get("vllm:request_success_total", 0.0)
@@ -161,6 +182,7 @@ def summarize(records: list[dict]) -> dict:
         "sampled": len(reachable),
         "unreachable": len(unreachable),
         "counter_resets": len(resets),
+        "counter_series_disappeared": vanished,
         "preemptions_in_window": preemptions,
         "requests_in_window": requests,
         # The distinction that matters: no preemptions in a window where nothing
@@ -308,6 +330,13 @@ def main(argv: list[str] | None = None) -> int:
             elif record.get("counter_reset"):
                 print("  %5.1fs  COUNTER RESET -- the server restarted between samples"
                       % record["elapsed_s"])
+            elif record.get("counters_vanished"):
+                # Deliberately not the line above: a series that stopped being
+                # exported says nothing about whether the server restarted.
+                print("  %5.1fs  SERIES DISAPPEARED (%s) -- not a restart; this "
+                      "metric has no reading"
+                      % (record["elapsed_s"],
+                         ", ".join(record["counters_vanished"])))
             else:
                 c = record["counters"]
                 print("  %5.1fs  req+%-4.0f prompt+%-6.0f gen+%-6.0f preempt+%-3.0f running=%s"
