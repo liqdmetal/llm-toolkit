@@ -1,0 +1,58 @@
+{
+ "lane": "http://127.0.0.1:8081",
+ "model": "q27b-int4",
+ "max_tokens": 160,
+ "jobs_per_arm": 40,
+ "probe": "SYNTHETIC streaming probe (scripted, not a human turn)",
+ "note": "Bulk jobs are non-streaming via lane_batch.dispatch, so their 'elapsed_s' is the time to first visible text and completion at once; TTFT under load is measured by the labelled synthetic streaming probe instead.",
+ "arms": [
+  {
+   "width": 4,
+   "wall_s": 17.04,
+   "valid_jobs": 40,
+   "failed": 0,
+   "valid_jobs_per_min": 140.86,
+   "agg_tok_s": 51.64686571938821,
+   "p95_bulk_elapsed_s": 4.880494117736816,
+   "p50_decode_s_per_token": 0.0258,
+   "p95_decode_s_per_token": 0.4437,
+   "p95_probe_ttft_s": 0.8113861083984375,
+   "probe_turns": 15,
+   "probe_errors": 0,
+   "cache_hit_rate": 0.395,
+   "invalid_reasons": []
+  },
+  {
+   "width": 8,
+   "wall_s": 7.97,
+   "valid_jobs": 40,
+   "failed": 0,
+   "valid_jobs_per_min": 301.03,
+   "agg_tok_s": 109.25043650217741,
+   "p95_bulk_elapsed_s": 2.9047327041625977,
+   "p50_decode_s_per_token": 0.0353,
+   "p95_decode_s_per_token": 0.3283,
+   "p95_probe_ttft_s": 0.9333398342132568,
+   "probe_turns": 9,
+   "probe_errors": 0,
+   "cache_hit_rate": 0.667,
+   "invalid_reasons": []
+  },
+  {
+   "width": 16,
+   "wall_s": 7.03,
+   "valid_jobs": 40,
+   "failed": 0,
+   "valid_jobs_per_min": 341.56,
+   "agg_tok_s": 125.24048969841743,
+   "p95_bulk_elapsed_s": 5.793109178543091,
+   "p50_decode_s_per_token": 0.1704,
+   "p95_decode_s_per_token": 0.3694,
+   "p95_probe_ttft_s": 1.9747259616851807,
+   "probe_turns": 6,
+   "probe_errors": 0,
+   "cache_hit_rate": 0.64,
+   "invalid_reasons": []
+  }
+ ]
+}

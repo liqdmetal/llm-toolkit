@@ -28,6 +28,22 @@ RULES THIS KEEPS
     later answer onto an earlier prompt — and dropping it entirely would let a
     batch report "all answered" while an item was never sent. A failure is a
     failure in position, not an absence.
+
+MEASURED AGAIN 2026-12-02 on the 5090 lane (`q27b-int4`, 262,144, CUDA graphs,
+nvfp4 KV), 40 distinct mixed jobs per arm - JSON extraction, arithmetic, 4k-token
+context recall and a tool call - with one synthetic streaming chat probe running
+throughout so the interactive latency was measured under load:
+
+    width  valid jobs/min  p95 bulk  p95 probe TTFT  decode s/token
+      4          140.9       4.88 s      0.81 s          0.0258
+      8          301.0       2.90 s      0.93 s          0.0353
+     16          341.6       5.79 s      1.98 s          0.1704
+
+Four is the wrong default on this hardware: 4 -> 8 doubles throughput AND halves
+p95 latency. 8 -> 16 buys only +13.5% throughput while doubling both p95 latency
+and probe TTFT, and per-stream decode collapses from 0.035 to 0.170 s/token. Eight
+is the knee, so that is the default. Receipts: comms-lane/receipts/
+mixed-client-5090-q27b-int4-{raw,summary}.json.
 """
 from __future__ import annotations
 
@@ -41,7 +57,7 @@ import urllib.error
 import urllib.request
 
 #: Measured saturation point. See the module docstring for the numbers.
-DEFAULT_CONCURRENCY = 4
+DEFAULT_CONCURRENCY = 8
 
 LANE_URL_ENV_PREFIX = "BENCH_LANE_URL_"
 LANE_KEY_ENV_PREFIX = "BENCH_LANE_KEY_"
