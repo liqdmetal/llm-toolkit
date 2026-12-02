@@ -311,6 +311,29 @@ def greedy_drift(records: list[dict]) -> tuple[dict[str, int], list[str], list[s
     return drift, unmeasurable, compared
 
 
+def drift_state(measured: int, compared: list[str], unmeasurable: list[str]) -> str:
+    """WHICH of the reasons a drift verdict is absent applies.
+
+    Extracted from the CLI so the rule has ONE definition: a test that restated
+    it would assert a copy of the code and could drift from it silently.
+
+        not_measured       zero greedy turns were measured (endpoint refused,
+                           so nothing was asked)
+        single_trial_only  cases ran, none twice (pass --runs 2)
+        partial            some cases compared, some not
+        computed           at least one case compared and all measurable
+    """
+    if measured == 0:
+        return "not_measured"
+    if compared and unmeasurable:
+        return "partial"
+    if compared:
+        return "computed"
+    if unmeasurable:
+        return "single_trial_only"
+    return "not_measured"
+
+
 def summary(records: list[dict]) -> dict:
     """The rate, stated with its denominator and its unmeasured count.
 
@@ -444,6 +467,8 @@ def main(argv: list[str] | None = None) -> int:
     result["greedy_drift_cases_compared"] = drift_compared
     result["greedy_drift_unmeasurable"] = drift_unmeasurable
     result["greedy_drift_computable"] = bool(drift_compared) and not drift_unmeasurable
+    result["greedy_drift_state"] = drift_state(
+        result["measured"], drift_compared, drift_unmeasurable)
     result["endpoint"] = args.base_url
     result["model"] = args.model
 
@@ -479,6 +504,27 @@ def main(argv: list[str] | None = None) -> int:
               "trial; pass --runs 2 to compare bytes"
               % (len(drift_unmeasurable),
                  len(drift_unmeasurable) + len(drift_compared)))
+    elif not drift_compared:
+        # THE FOURTH STATE, AND THE ONE AN OUTAGE LANDS IN. Not "none" and not
+        # "not computable": ZERO greedy cases were measured at all, so there is
+        # no case to have one trial of. Measured 2026-12-09 against a refused
+        # :8000: greedy_drift returned ({}, [], []) -- empty on all three
+        # returns -- and this branch printed "greedy drift: none (0 case(s)
+        # compared over >=2 trials each; temperature 0 was byte-identical)" over
+        # an endpoint that answered NOTHING.
+        #
+        # The parenthesis carried the truth (0 cases) while the sentence
+        # asserted a byte-identity verdict, and the clause after the semicolon
+        # claimed temperature-0 determinism on a run containing no
+        # temperature-0 reply. An operator skimming that line reads
+        # "deterministic" out of a total outage.
+        #
+        # Same absent-as-zero class the --runs flag was added to fix (a1e8c6a),
+        # one state further out: that fix separated "one trial" from "two or
+        # more" and left "no records at all" falling through to the word "none".
+        print("  greedy drift: NOT MEASURED -- no greedy case produced a "
+              "readable reply (%d unmeasured); the question was never asked"
+              % result["unmeasured"])
     else:
         print("  greedy drift: none (%d case(s) compared over >=2 trials each; "
               "temperature 0 was byte-identical)" % len(drift_compared))
