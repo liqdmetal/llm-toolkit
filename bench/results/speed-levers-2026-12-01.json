@@ -354,6 +354,14 @@
       "prefill_tok_s": 3657,
       "pool": 374865,
       "verdict": "REJECTED: identical speed at every concurrency and prefill unchanged, but the KV pool drops 540,016 -> 374,865 tokens. 8192 restored."
+    },
+    {
+      "box": "3090",
+      "weights": "W4A16 15 GB",
+      "arm": "max-num-batched-tokens 1024 -> 2048",
+      "kv": "int4_per_token_head",
+      "attn": "TRITON_ATTN",
+      "verdict": "REJECTED: the service fails to load at util .97 with a 2048-token batch at a 262,144 window. 1024 restored. Note the failure mode: a failed load leaves an orphaned EngineCore holding VRAM, so the automatic revert ALSO fails - the lane must be recovered by killing the GPU PIDs (nvidia-smi --query-compute-apps=pid) and reset-failing the unit before starting it again."
     }
   ],
   "quality": {
@@ -405,5 +413,6 @@
   "prefill_ceiling": {
     "measured": "3,657 tok/s at 28,820 prompt tokens on the 5090 (W4A16)",
     "why": "W4A16 dequantises to bf16 before the GEMM, so prefill runs at bf16 rate (~54 GFLOP/token for 27B), roughly 94% of the card's dense bf16 ceiling. Chunk size cannot move it; only native FP4 weights could, and those are ruled out by decode bandwidth."
-  }
+  },
+  "recovery_recipe": "Both cards fail the same way when a config does not fit: the unit reports failed, an EngineCore may survive holding VRAM, and the revert's restart then fails too, leaving the lane down with ~34 MiB used. Recover with: systemctl --user stop, kill the PIDs from nvidia-smi --query-compute-apps=pid, confirm memory falls to idle, systemctl --user reset-failed, start."
 }
