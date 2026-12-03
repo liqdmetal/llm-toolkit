@@ -750,13 +750,60 @@ Rules:
 def _strip_thinking(text: str) -> str:
     """Remove the thinking preamble the model emits before its answer."""
     # cut at common markers; keep the final rewritten prompt
+    #
+    # THE CUT MUST BE A SECTION HEADER, NOT ANY OCCURRENCE OF THE WORDS.
+    #
+    # `rfind` finds a marker ANYWHERE, and the pre-fix code kept everything
+    # after it. A rewrite that merely MENTIONS the phrase was therefore
+    # truncated to the fragment following it. MEASURED 2026-12-10 on blob
+    # 148b500c:
+    #
+    #   "Explain the failure. Output: a JSON object"
+    #       -> "a JSON object"                        (28 chars lost)
+    #   "Write a parser that emits a JSON object. Output: a summary line per record."
+    #       -> "a summary line per record."           (49 chars lost)
+    #   "Summarize the failure.\n\nOutput:"
+    #       -> ""                                    (all 31 chars lost)
+    #
+    # The callers apply the returned string as the finished rewrite
+    # (nous_ab.py does `if s: text = s`), so a truncated fragment REPLACES a
+    # real prompt -- the same trade as the `done_reason` bug pinned by
+    # test_shape_truncated_rewrite_is_not_a_finished_one.py, arriving by a
+    # different route: there the model ran out of room, here this module threw
+    # the room away.
+    #
+    # The empty case is the sharp one. `produced_text` then reports False, but
+    # a caller following ROUTING.md rule 1 sees a successful call whose rewrite
+    # is the empty string, and an empty shaped prompt that gets applied is a
+    # frontier model asked to act on nothing.
+    #
+    # So a marker counts only where a section header actually starts: at the
+    # beginning of a line, with nothing but whitespace or markdown emphasis
+    # before it, and with a NON-EMPTY answer beneath it. Everything else -- an
+    # inline mention, or a header with nothing under it -- is prose, and prose
+    # is what the model was asked to produce.
     cut = None
     for marker in ("Final Answer:", "FINAL ANSWER:", "Rewritten prompt:",
                    "Here is the rewritten", "Output:"):
-        i = text.rfind(marker)
-        if i != -1:
-            cut = i + len(marker)
-            break
+        start = 0
+        while True:
+            i = text.find(marker, start)
+            if i == -1:
+                break
+            start = i + 1
+            line_start = text.rfind("\n", 0, i) + 1
+            if text[line_start:i].strip(" \t*_#>\u2022-") != "":
+                continue  # the words appear inside a line: not a header
+            end = i + len(marker)
+            # A header may close with a markdown emphasis run (`**Final Answer:**`).
+            # The run belongs to the header, not to the answer, so it is consumed
+            # here rather than shipped as the first characters of the rewrite.
+            while end < len(text) and text[end] in "*_":
+                end += 1
+            if not text[end:].strip():
+                continue  # a header with no answer under it
+            if cut is None or end > cut:
+                cut = end
     if cut is None:
         # no marker: drop an explicit "Thinking Process" block if present
         i = text.find("Thinking Process:")
