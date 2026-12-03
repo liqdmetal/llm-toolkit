@@ -334,6 +334,88 @@ def drift_state(measured: int, compared: list[str], unmeasurable: list[str]) -> 
     return "not_measured"
 
 
+def history_summary(path: str) -> dict:
+    """What EARLIER runs in this jsonl already recorded, before this one is written.
+
+    THE APPEND EXISTS SO DRIFT IS DETECTABLE, and until this function existed the
+    comparison it enables was left to whoever read the file by hand. A run that
+    printed "tagged 0" therefore could not say whether that was the first clean
+    run or the two-hundredth, which is exactly the question the append is for.
+
+    Reads the RUN-LEVEL rows only ({"summary": {...}}). Summing the per-turn rows
+    as well would count every turn once against its own run and again as a turn,
+    so a rate computed from that file would have no honest denominator.
+
+    THREE FACTS, KEPT APART, because their remedies differ:
+      * file absent            -> this run is the first; 0 prior runs
+      * file present, no summaries -> an older file whose runs predate the
+                                      summary row; prior counts NOT RECOVERABLE
+      * path unreadable        -> prior counts NOT MADE (never reported as 0)
+    """
+    out = {
+        "path": path,
+        "readable": False,
+        "prior_runs": 0,
+        "prior_measured": 0,
+        "prior_tagged": 0,
+        "prior_unmeasured": 0,
+        "tag_counts_ever": {},
+        "turn_rows": 0,
+        "malformed_rows": 0,
+        "note": "",
+    }
+    if not path:
+        # AN EMPTY PATH IS NOT AN ABSENT FILE. "the caller named no history to
+        # compare against" and "the named file does not exist yet" have opposite
+        # remedies, and the absent-file reading would report a comparison nobody
+        # asked for as a comparison that found nothing -- this lane's standing
+        # class, on the history axis.
+        out["note"] = ("no path given, so no history was read; previous-run "
+                       "counts NOT MADE")
+        return out
+
+    try:
+        handle = open(path, "r", encoding="utf-8")
+    except FileNotFoundError:
+        out["readable"] = True
+        out["note"] = "no file yet -- this run is the first"
+        return out
+    except OSError as exc:
+        out["note"] = ("cannot read history (%s); prior-run comparison NOT "
+                       "MADE" % exc.__class__.__name__)
+        return out
+
+    counts: dict[str, int] = {}
+    with handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                record = json.loads(line)
+            except ValueError:
+                out["malformed_rows"] += 1
+                continue
+            run = record.get("summary")
+            if not isinstance(run, dict):
+                out["turn_rows"] += 1
+                continue
+            out["prior_runs"] += 1
+            out["prior_measured"] += int(run.get("measured") or 0)
+            out["prior_tagged"] += int(run.get("tagged") or 0)
+            out["prior_unmeasured"] += int(run.get("unmeasured") or 0)
+            for name, count in (run.get("tag_counts") or {}).items():
+                counts[name] = counts.get(name, 0) + int(count)
+
+    out["readable"] = True
+    out["tag_counts_ever"] = dict(sorted(counts.items()))
+    if out["prior_runs"] == 0 and out["turn_rows"]:
+        out["note"] = ("%d per-turn row(s) and no run-level summary row: this "
+                       "file predates the summary row, so prior-run counts are "
+                       "NOT RECOVERABLE from it" % out["turn_rows"])
+    return out
+
+
 def summary(records: list[dict]) -> dict:
     """The rate, stated with its denominator and its unmeasured count.
 
@@ -472,10 +554,48 @@ def main(argv: list[str] | None = None) -> int:
     result["endpoint"] = args.base_url
     result["model"] = args.model
 
+    # READ THE HISTORY BEFORE THIS RUN IS APPENDED, or this run's own row would
+    # be counted as a PRIOR run the moment it was written.
+    if args.jsonl:
+        result["history"] = history_summary(args.jsonl)
+    else:
+        # No path was given, so no comparison was attempted. This is not "0
+        # prior runs" -- the standing class this lane keeps removing is a tool
+        # reporting zero for a surface it never looked at.
+        result["history"] = {
+            "path": "", "readable": False, "prior_runs": 0,
+            "prior_measured": 0, "prior_tagged": 0, "prior_unmeasured": 0,
+            "tag_counts_ever": {}, "turn_rows": 0, "malformed_rows": 0,
+            "note": ("no --jsonl given, so there is no history to compare "
+                     "against; this run's counts stand alone"),
+        }
+
+
     print()
     print("  measured   %d" % result["measured"])
     print("  unmeasured %d" % result["unmeasured"])
     print("  tagged     %d  rate=%s" % (result["tagged"], result["garble_rate"]))
+    history = result["history"]
+    if not history["readable"]:
+        # NOT a zero. A comparison that was never made must not read as "no
+        # earlier garbles".
+        print("  history    NOT COMPARED -- %s" % history["note"])
+    elif history["prior_runs"] == 0:
+        print("  history    %d prior run(s) -- %s"
+              % (history["prior_runs"], history["note"] or "first run in file"))
+    else:
+        ever_tagged = history["prior_tagged"] + result["tagged"]
+        ever_measured = history["prior_measured"] + result["measured"]
+        print("  history    %d prior run(s): tagged %d / measured %d; with this "
+              "run tagged %d / measured %d"
+              % (history["prior_runs"], history["prior_tagged"],
+                 history["prior_measured"], ever_tagged, ever_measured))
+        if history["tag_counts_ever"]:
+            print("             tags seen across all runs: %s"
+                  % history["tag_counts_ever"])
+        if history["malformed_rows"]:
+            print("             %d malformed line(s) skipped"
+                  % history["malformed_rows"])
     if result["tag_counts"]:
         for name, count in result["tag_counts"].items():
             print("    %-24s %d" % (name, count))
