@@ -156,6 +156,36 @@ def tag(text: str) -> list[str]:
     return hits
 
 
+def no_text_cause(*, text, finish_reason, completion_tokens, max_tokens):
+    """WHY a reply carried no content -- two opposite causes, named once.
+
+    `no_text` was doing double duty for both of them, so the tool published one
+    tag and one rate for faults whose remedies point in opposite directions:
+
+      budget_exhausted  the model spent the whole max_tokens before it began an
+                        answer. Remedy: raise max_tokens. No decode is broken.
+      missing_field     the response finished and had no content at all. Remedy:
+                        investigate the server.
+      no_finish_reason  the body itself is malformed; do not guess a budget.
+
+    Returns None when there IS content, so a good reply is never given a cause.
+
+    The budget check requires completion_tokens, not just `length`: a server may
+    report `length` for a cap it chose itself, and an ABSENT token count must not
+    be read as a value that matches ours.
+    """
+    if text is not None and str(text).strip():
+        return None
+    if finish_reason is None:
+        return "no_finish_reason"
+    spent_everything = (
+        finish_reason == "length"
+        and isinstance(completion_tokens, int)
+        and isinstance(max_tokens, int)
+        and completion_tokens >= max_tokens)
+    return "budget_exhausted" if spent_everything else "missing_field"
+
+
 def _degenerate_run(text: str, min_len: int = 12, min_repeats: int = 4) -> bool:
     """A single non-space token repeated back to back, e.g. 'the the the the'.
 
@@ -247,9 +277,46 @@ def run_one(base_url: str, model: str, prompt: str, params: dict,
     message = choice.get("message") or {}
     text = message.get("content")
     usage = body.get("usage") or {}
+    # A MISSING `content` HAS TWO OPPOSITE CAUSES AND THE OLD RECORD COULD NOT
+    # TELL THEM APART.
+    #
+    # MEASURED 2026-12-13 against the 3090's live vLLM lane (127.0.0.1:18082,
+    # q27b-fast): a default run scored `tagged 5  rate=0.4167` and all five
+    # tagged turns were `no_text`. Replayed with the same prompt, system and
+    # params and reading the fields this record does not keep:
+    #
+    #   long_english  budget=96   finish_reason=length  completion=96  reasoning=96  content=None
+    #   long_system   budget=512  finish_reason=stop    completion=114 reasoning=100 content='...rule 4.'
+    #   overlong      budget=512  finish_reason=length  completion=512 reasoning=512 content=None
+    #
+    # A reasoning model spends the budget on reasoning_tokens and emits no
+    # `content` at all. Raising the budget produces the answer. That is a
+    # MEASUREMENT CONFIG fault -- raise max_tokens -- and no decode was broken.
+    # A genuinely missing field (`content` absent from a response that finished)
+    # is a serving fault with the opposite remedy. One tag, `no_text`, was
+    # published for both, so the tool's one headline number accused the model
+    # of garbling when it had answered nothing because it was cut off.
+    #
+    # The third state is the honest answer, as everywhere else in this lane: the
+    # turn is NOT garble and NOT clean, so it is excluded from the garble
+    # denominator and counted out loud.
+    detail_block = usage.get("completion_tokens_details") or {}
+    reasoning_tokens = detail_block.get("reasoning_tokens")
+    finish_reason = choice.get("finish_reason")
+    budget = params.get("max_tokens")
+    completion = usage.get("completion_tokens")
     lp_block = choice.get("logprobs") or {}
     content_lps = [entry.get("logprob") for entry in (lp_block.get("content") or [])]
     numeric = [lp for lp in content_lps if isinstance(lp, (int, float))]
+    cause = no_text_cause(text=text, finish_reason=finish_reason,
+                          completion_tokens=completion, max_tokens=budget)
+    tags = tag(text) + (["flat_logprobs"] if flat_logprobs(numeric) else []) \
+        + (["nonfinite_logprobs"] if nonfinite_logprobs(numeric) else [])
+    # `no_text` describes a response whose field is gone. A turn cut off at the
+    # budget is named by its own state, so the garble tag is removed from it --
+    # otherwise the count and the tag disagree about the same record.
+    if cause == "budget_exhausted":
+        tags = [t for t in tags if t != "no_text"]
 
     return {
         "status": "measured",
@@ -261,12 +328,13 @@ def run_one(base_url: str, model: str, prompt: str, params: dict,
         "text": text,
         "tokens": [entry.get("token") for entry in (lp_block.get("content") or [])],
         "logprobs": numeric,
-        "finish_reason": choice.get("finish_reason"),
+        "finish_reason": finish_reason,
         "prompt_tokens": usage.get("prompt_tokens"),
-        "completion_tokens": usage.get("completion_tokens"),
+        "completion_tokens": completion,
+        "reasoning_tokens": reasoning_tokens,
+        "no_text_cause": cause,
         "wall_s": round(wall, 3),
-        "tags": tag(text) + (["flat_logprobs"] if flat_logprobs(numeric) else [])
-                 + (["nonfinite_logprobs"] if nonfinite_logprobs(numeric) else []),
+        "tags": tags,
     }
 
 
@@ -425,16 +493,62 @@ def summary(records: list[dict]) -> dict:
     """
     measured = [r for r in records if r.get("status") == "measured"]
     unmeasured = [r for r in records if r.get("status") != "measured"]
-    tagged = [r for r in measured if r.get("tags")]
+    # A TURN THAT SPENT ITS BUDGET BEFORE EMITTING CONTENT IS NOT EVIDENCE IN
+    # EITHER DIRECTION, and the rate must not be quoted over it.
+    #
+    # MEASURED 2026-12-13 on the 3090 lane: 12 measured, 5 of them
+    # budget_exhausted (reasoning_tokens == completion_tokens == max_tokens,
+    # content null). Those five were scored as garble, which published 0.4167 as
+    # a decode verdict over a model whose only fault was that the harness gave
+    # a reasoning model 96 tokens. Counting them as CLEAN instead would be the
+    # same error mirrored: nothing about the answer was observed.
+    #
+    # THE CAUSE IS DERIVED, NOT ONLY READ, because the records already on disk
+    # predate the field. A `--jsonl` history is the whole point of this tool --
+    # one of this lane's own fixes was making it readable -- so a fix that only
+    # classified turns written AFTER the patch would leave 20 accumulated rows
+    # scoring a healthy reasoning model as 0.4167 garbled. finish_reason,
+    # completion_tokens and params.max_tokens are all present in those rows.
+    def effective_cause(record):
+        stored = record.get("no_text_cause")
+        if stored is not None:
+            return stored
+        params = record.get("params") or {}
+        return no_text_cause(
+            text=record.get("text"),
+            finish_reason=record.get("finish_reason"),
+            completion_tokens=record.get("completion_tokens"),
+            max_tokens=params.get("max_tokens"))
+
+    causes = [effective_cause(r) for r in measured]
+    budget_exhausted = [r for r, c in zip(measured, causes)
+                        if c == "budget_exhausted"]
+    scored = [r for r, c in zip(measured, causes) if c != "budget_exhausted"]
+
+    def scored_tags(record):
+        """A truncated turn keeps no garble tag, including on old rows.
+
+        The builder strips `no_text` when it records a spent budget; a row
+        written before that rule still carries it, so the same rule is applied
+        here rather than only at write time.
+        """
+        tags = record.get("tags") or []
+        if effective_cause(record) == "budget_exhausted":
+            return [t for t in tags if t != "no_text"]
+        return tags
+
+    tagged = [r for r in scored if scored_tags(r)]
     counts: dict[str, int] = {}
     for record in tagged:
-        for name in record["tags"]:
+        for name in scored_tags(record):
             counts[name] = counts.get(name, 0) + 1
     return {
         "measured": len(measured),
         "unmeasured": len(unmeasured),
         "tagged": len(tagged),
-        "garble_rate": (round(len(tagged) / len(measured), 4) if measured else None),
+        "budget_exhausted": len(budget_exhausted),
+        "scored": len(scored),
+        "garble_rate": (round(len(tagged) / len(scored), 4) if scored else None),
         "tag_counts": dict(sorted(counts.items())),
         "unmeasured_detail": [
             {"status": r.get("status"), "http_status": r.get("http_status"),
@@ -574,7 +688,17 @@ def main(argv: list[str] | None = None) -> int:
     print()
     print("  measured   %d" % result["measured"])
     print("  unmeasured %d" % result["unmeasured"])
-    print("  tagged     %d  rate=%s" % (result["tagged"], result["garble_rate"]))
+    print("  tagged     %d  rate=%s (over %d scorable of %d measured)"
+          % (result["tagged"], result["garble_rate"],
+             result["scored"], result["measured"]))
+    if result["budget_exhausted"]:
+        # NAMED, NOT COUNTED OUT QUIETLY. A run where a third of the turns were
+        # cut off before they said anything is not a clean run, and an operator
+        # who reads only `tagged` would take it for one.
+        print("  NOTE       %d turn(s) spent the whole max_tokens before "
+              "emitting content and were NOT scored -- raise --max-tokens or "
+              "this run measured no answer on them"
+              % result["budget_exhausted"])
     history = result["history"]
     if not history["readable"]:
         # NOT a zero. A comparison that was never made must not read as "no
