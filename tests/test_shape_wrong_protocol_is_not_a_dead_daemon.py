@@ -151,9 +151,21 @@ def test_the_refusal_says_UP_and_does_not_only_say_unreadable(faked):
     assert "is UP but not an ollama" in text, (
         "the refusal did not name the live-but-wrong-protocol cause: %r" % text)
     assert "q27b-fast" in text, "the refusal dropped which model was wanted"
-    # And the dead rung keeps the remedy that actually applies to it.
-    assert "listing unreadable" in text, (
-        "a genuinely dead daemon must still say 'listing unreadable': %r" % text)
+    # And the dead rung keeps a remedy that actually applies to it.
+    #
+    # CORRECTED 2026-12-13, and the correction is the point: this arm used to
+    # demand the phrase "listing unreadable" for DEAD_HOST, which made it pin
+    # the very collision the sibling fix removes -- a host with nothing bound
+    # and a live host with a bad read are opposite remedies, and this test's own
+    # subject (the wrong-protocol lane) never needed the ambiguous wording. The
+    # assertion now demands the dead rung be named as not listening, so the arm
+    # still proves what it was written to prove -- that naming one cause does not
+    # swallow another -- without freezing the defect.
+    assert "listing unreadable" not in text, (
+        "a genuinely dead daemon must not borrow the unreadable-listing "
+        "sentence: %r" % text)
+    assert ("refuses the TCP connection" in text or "no TCP connection" in text), (
+        "the dead rung lost its own cause and remedy: %r" % text)
 
 
 # --------------------------------------------------------------------------- #

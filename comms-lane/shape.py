@@ -430,6 +430,77 @@ def protocol_mismatch_reason(url, timeout: float) -> str | None:
     return ("answers /v1/models with 200 but /api/tags with 404, so this lane "
             "speaks the OpenAI API rather than ollama's /api/tags")
 
+def _listing_silence_reason(reason):
+    """Why the host answered no TCP at all, or None if it answered something.
+
+    MEASURED 2026-12-13 at 36ca91d, the defect this closes: two rungs differing
+    in exactly ONE way published the byte-identical rung message once the
+    address was normalised out --
+
+        A  nothing bound on a real host (dead daemon)
+        B  a LIVE server answering /api/tags with HTTP 500
+
+        both -> "<url> listing unreadable (cannot tell whether 'mymodel' is present)"
+
+    Opposite remedies -- START the daemon versus FIX THE READ -- behind one
+    sentence. This file had already separated the placeholder, wrong-protocol
+    and key-gated forms of the class; the dead daemon was the only one left.
+
+    WHY IT SURVIVED THREE EARLIER FIXES: both probers return None for a refused
+    connection and each is RIGHT to. `placeholder_address_reason` sees a real
+    address; `protocol_mismatch_reason` returns None on URLError precisely so it
+    does not accuse a dead host of speaking the wrong protocol. Each correct
+    alone; together they left the commonest cause unnamed.
+
+    NO SECOND DIAL, AND THAT IS THE POINT. The first draft of this fix opened a
+    TCP connection to ask "is anything listening". In a hermetic test -- urlopen
+    faked, sockets real -- that dialled 192.168.77.25 for real, which violates
+    the injected-prober contract this module already had to fix once (8fe5021
+    and its warm-pass twin), and it broke a sibling guard by name. The failure
+    class is already in hand: `_installed_models_and_silence` kept it from the
+    listing attempt that just failed.
+
+    HTTP STATUS IS NOT SILENCE. A server that answers 500 DID listen; its read
+    failed, which is the older generic sentence and stays with it. Only a
+    connection that was never accepted -- refused, or timed out with no answer --
+    means nothing is listening.
+    """
+    if isinstance(reason, ConnectionRefusedError):
+        return ("refuses the TCP connection (ConnectionRefusedError), so nothing "
+                "is listening -- start the daemon")
+    if isinstance(reason, (TimeoutError, socket.timeout)):
+        return ("accepted no TCP connection (TimeoutError) -- the host was "
+                "dialled and did not answer, which is not a bad read; check that "
+                "host and its firewall")
+    return None
+
+
+def _installed_models_and_silence(ollama: str | None, timeout: float):
+    """(model names | None, silence reason | None) in ONE attempt.
+
+    The same listing `_installed_models` performs, except that a connection
+    which was never accepted is reported instead of discarded. `_installed_models`
+    keeps its signature and behaviour for every existing caller: it is the
+    preflight path and the injected-prober seam, and a second return value there
+    would be a contract change nobody asked for.
+    """
+    base = (ollama or OLLAMA).rstrip("/")
+    try:
+        with urllib.request.urlopen(base + "/api/tags", timeout=timeout) as r:
+            doc = json.loads(r.read().decode())
+    except urllib.error.HTTPError:
+        # The server ANSWERED. Its listing may be unusable, but nothing about
+        # "is anything listening" was learned to the contrary.
+        return None, None
+    except urllib.error.URLError as e:
+        return None, _listing_silence_reason(getattr(e, "reason", e))
+    except (TimeoutError, ConnectionRefusedError) as e:
+        return None, _listing_silence_reason(e)
+    except (OSError, ValueError):
+        return None, None
+    return {m.get("name") for m in doc.get("models", []) if m.get("name")}, None
+
+
 #: Hosts that are deliberately NOT shaping lanes, with the reason. Kept as data
 #: so a future edit has to argue with the fleet rather than rediscover it.
 SHAPE_NOT_LANES = {
@@ -563,7 +634,12 @@ def resolve_lane(model: str | None = None, ollama: str | None = None,
     attempts = []
     candidates = []
     for where, wanted in (ladder if ladder is not None else SHAPE_LADDER):
-        installed = probe(where, timeout)
+        listing_failure = None
+        if prober is None:
+            installed, listing_failure = _installed_models_and_silence(
+                where, timeout)
+        else:
+            installed = probe(where, timeout)
         if installed is None:
             # A failed listing CANNOT ANSWER the question, so it must not be
             # read as "model absent" -- that would refuse a lane whose /api/tags
@@ -603,6 +679,21 @@ def resolve_lane(model: str | None = None, ollama: str | None = None,
                     f"{where} is UP but not an ollama: {speaking} -- "
                     f"{wanted!r} was never looked for (not a down daemon; "
                     f"point the rung at a lane that serves /api/tags)")
+                continue
+            # A DAEMON THAT IS NOT LISTENING IS NOT A BAD READ. MEASURED
+            # 2026-12-13 at 36ca91d: a port with NOTHING BOUND and a LIVE server
+            # answering /api/tags with 500 published the byte-identical sentence
+            # once the address was normalised -- "listing unreadable (cannot
+            # tell whether 'mymodel' is present)" -- for facts whose remedies
+            # are opposite: start the daemon, versus fix the read. Both probers
+            # above return None for a refused connection and each is right to:
+            # the address is real, and a dead host is not speaking a wrong
+            # protocol. Together they left the commonest cause unnamed.
+            silent = listing_failure
+            if silent:
+                attempts.append(
+                    f"{where} {silent} -- {wanted!r} was never looked for "
+                    f"(not an unreadable listing; no listing was ever asked)")
                 continue
             attempts.append(f"{where} listing unreadable (cannot tell whether "
                             f"{wanted!r} is present)")
