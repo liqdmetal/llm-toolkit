@@ -1209,7 +1209,31 @@ def main(argv):
     width = max(len(r["lane"]) for r in rows)
     for r in rows:
         if not r["reachable"]:
-            print("  %-*s DOWN  %s" % (width, r["lane"], r["error"]))
+            # A PLACEHOLDER ADDRESS WAS NEVER DIALLED, SO IT IS NOT "DOWN".
+            # MEASURED 2026-12-03 on this box, one report, two opposite
+            # accounts of one event: the table printed
+            #     3090   DOWN  URLError: <urlopen error timed out>
+            # while section [3] below printed
+            #     3090   documentation address in 203.0.113.0/24 (RFC 5737)
+            #            TEST-NET
+            # under "NOT MEASURED -- ... so no real machine was dialled".
+            # Both cannot be true. The row already carries the distinction
+            # (`unreachable_cause`, `address_placeholder_reason`); the table
+            # simply never read it, so the first line an operator reads says
+            # "restart that daemon" and the last line says "no daemon was
+            # asked". Opposite remedies, and the loud one was wrong.
+            #
+            # The `error` string is NOT suppressed: on a placeholder row it is
+            # the real dial failure (a timeout), and hiding it would mean
+            # claiming nothing was attempted. What changes is the verdict word
+            # in front of it.
+            if r.get("unreachable_cause") == "placeholder_address":
+                print("  %-*s NOT DIALLED  %s -- %s"
+                      % (width, r["lane"],
+                         r.get("address_placeholder_reason")
+                         or "placeholder address", r["error"]))
+            else:
+                print("  %-*s DOWN  %s" % (width, r["lane"], r["error"]))
             continue
         # model_count is None where the lane cannot answer the listing question
         # (a key-gated /v1/models). Rendering that as 0 would report a
