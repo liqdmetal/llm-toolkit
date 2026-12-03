@@ -282,10 +282,124 @@ def name_installed(installed) -> str:
 #: `response` stayed "". With the flag this module actually sends, the lane
 #: answers correctly. An empty response from a think-capable model is evidence
 #: about your REQUEST before it is evidence about the lane.
-SHAPE_LADDER = (
+#: The LADDER IS NOW STATABLE. MEASURED 2026-12-15: this tuple was a hardcoded
+#: literal with no environment surface (`grep -c FLEET_LANE_URL comms-lane/shape.py`
+#: = 0, and the same search for SHAPE_LADDER found only the declaration and its
+#: readers). So the fleet had exactly two ways to configure shaping and both were
+#: broken here:
+#:
+#:   the PAIR   (SHAPE_OLLAMA + SHAPE_MODEL)  -- works, verified against the live
+#:             3090 this run, but has NO FALLBACK: a stated-but-dead pair raises
+#:             and the ladder is never consulted, so one host going down takes
+#:             shaping with it.
+#:   the LADDER (this tuple)                  -- the only surface with fallback
+#:             and warm-first ranking, and it could not be stated at all. Both of
+#:             its rungs are unusable on this box (TEST-NET documentation address
+#:             and a dead loopback), so `resolve_lane()` with no override raised
+#:             ShaperUnavailable on EVERY default call while the 3090 sat IDLE
+#:             with `qwen3.5:27b` listed.
+#:
+#: An operator who wants fallback must be able to state a ladder. The redaction
+#: rationale for the literal below is correct and is kept -- this file is
+#: published, so a real host does not belong in a commit -- and an environment
+#: variable is precisely the place a real host DOES belong. Nothing private enters
+#: the repo; the operator states their own rungs at runtime.
+#:
+#: FORMAT: SHAPE_LADDER as a JSON array of [host, model] pairs, e.g.
+#:     SHAPE_LADDER='[["http://192.0.2.10:11434","qwen3.5:27b"]]'
+#: A malformed value is REFUSED with a named cause rather than ignored, because an
+#: operator who thinks they re-pointed the ladder and did not is in the same
+#: expensive trap as one who thinks a dead lane is idle.
+SHAPE_LADDER_ENV = "SHAPE_LADDER"
+
+#: Rungs this file ships. Redacted on purpose; see above.
+BUILTIN_SHAPE_LADDER = (
     ("http://203.0.113.11:11434", "qwen3.5:27b"),
     ("http://127.0.0.1:11434", "qwen2.5:0.5b"),
 )
+
+
+def _ladder_from_env(environ=None):
+    """The operator's ladder as a tuple of (host, model), or None if unstated.
+
+    Returns (ladder, source, problem):
+        ladder   tuple of pairs, or None when nothing usable was stated
+        source   "env" or "builtin" -- WHICH ladder answered
+        problem  a named refusal string, or None
+
+    Source is reported because "the ladder you stated resolved nothing" and "the
+    built-in ladder resolved nothing" have opposite remedies -- state a routable
+    pair, versus nobody ever configured this box. One message for both is the
+    defect this repo keeps meeting.
+    """
+    env = os.environ if environ is None else environ
+    raw = env.get(SHAPE_LADDER_ENV)
+    if raw is None or not raw.strip():
+        return None, "builtin", None
+    try:
+        parsed = json.loads(raw)
+    except ValueError as exc:
+        return None, "env", (
+            f"{SHAPE_LADDER_ENV} is not valid JSON ({exc}); nothing was stated, so "
+            "the built-in ladder is NOT substituted silently -- fix the value or "
+            "unset it")
+    if not isinstance(parsed, (list, tuple)) or not parsed:
+        return None, "env", (
+            f"{SHAPE_LADDER_ENV} must be a non-empty JSON array of [host, model] "
+            f"pairs, got {type(parsed).__name__}")
+    pairs = []
+    for index, entry in enumerate(parsed, 1):
+        if (not isinstance(entry, (list, tuple)) or len(entry) != 2
+                or not all(isinstance(x, str) and x.strip() for x in entry)):
+            return None, "env", (
+                f"{SHAPE_LADDER_ENV} rung {index} is not a [host, model] pair of "
+                f"non-empty strings: {entry!r}")
+        host, model = entry[0].strip(), entry[1].strip()
+        if not host.startswith(("http://", "https://")):
+            return None, "env", (
+                f"{SHAPE_LADDER_ENV} rung {index} host {host!r} is not an "
+                "http(s) URL")
+        pairs.append((host, model))
+    return tuple(pairs), "env", None
+
+
+_LADDER_ENV_PAIRS, SHAPE_LADDER_SOURCE, SHAPE_LADDER_PROBLEM = _ladder_from_env()
+
+SHAPE_LADDER = _LADDER_ENV_PAIRS or BUILTIN_SHAPE_LADDER
+
+
+def _ladder_advice():
+    """The sentence appended when no rung resolves, naming WHICH ladder failed.
+
+    ONE SENTENCE FOR THREE POPULATIONS WAS THE DEFECT. The old text always said
+    "Set SHAPE_OLLAMA and SHAPE_MODEL to name a pair explicitly", and MEASURED
+    2026-12-15 that advice is a trap in the case it was printed for: a stated
+    PAIR has no fallback at all, so an operator who follows it trades a dead
+    ladder for a single dead host with no second rung behind it. The advice now
+    depends on what actually happened:
+
+      stated ladder, malformed  -> fix the value (it was refused, not ignored)
+      stated ladder, dead rungs -> the operator's own rungs are wrong; naming a
+                                   pair would only remove the fallback they
+                                   deliberately configured
+      built-in ladder, dead     -> nobody configured this box; state a ladder
+                                   (not just a pair) so fallback survives
+    """
+    if SHAPE_LADDER_PROBLEM:
+        return ". " + SHAPE_LADDER_PROBLEM
+    if SHAPE_LADDER_SOURCE == "env":
+        return (
+            ". The ladder above came from %s, so these are the rungs you stated "
+            "-- give at least one a routable host that carries its model. "
+            "Naming SHAPE_OLLAMA/SHAPE_MODEL instead would work but has NO "
+            "FALLBACK, which is the property the ladder exists to provide."
+            % SHAPE_LADDER_ENV)
+    return (
+        ". No ladder was stated, so the built-in one was used and neither of "
+        "its rungs is routable on this box. Set %s to a JSON array of "
+        "[host, model] pairs -- e.g. '[\"http://HOST:11434\",\"MODEL\"]' -- "
+        "to keep fallback and warm-first ranking. (SHAPE_OLLAMA + SHAPE_MODEL "
+        "also work, as one pair with no fallback.)" % SHAPE_LADDER_ENV)
 
 
 RFC5737_NETS = ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")
@@ -728,7 +842,7 @@ def resolve_lane(model: str | None = None, ollama: str | None = None,
     raise ShaperUnavailable(
         "no shaping lane in the default ladder resolves; tried: "
         + "; ".join(attempts)
-        + ". Set SHAPE_OLLAMA and SHAPE_MODEL to name a pair explicitly.")
+        + _ladder_advice())
 
 
 def preflight(ollama: str | None = None, timeout: float = PROBE_TIMEOUT,
