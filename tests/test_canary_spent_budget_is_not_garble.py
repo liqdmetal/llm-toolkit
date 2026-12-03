@@ -242,20 +242,40 @@ def test_the_cli_print_names_the_truncation_rather_than_hiding_it():
 
 # ------------------------------------------------------------ the control ----
 
+#: Literal pre-fix COMMIT, never `HEAD~1:`.
+#:
+#: MEASURED 2026-12-03: this helper read `HEAD~1:comms-lane/vllm_canary.py`,
+#: and `HEAD~1` SLIDES FORWARD. It was correct on the day it was written and
+#: wrong the moment the fix landed, because `HEAD~1` then named the fix commit
+#: rather than the code it replaced. The control therefore began failing on
+#: every run -- not because the defect returned, but because its "pre-fix" blob
+#: already contained the fix and tripped its own guard assertion. Proved
+#: pre-existing by stashing the working tree and re-running at clean HEAD: the
+#: same 1 failed / 12 passed. A control's subject is the BYTES it names, so it
+#: names them literally; 275cb5f is the commit before a15248c introduced
+#: budget_exhausted into summary().
+PRE_FIX_COMMIT = "275cb5fcc167ca376f7ba94a7e207fe984aa168f"
+
+
 def _pre_fix_module(tmp_path):
     """The module as committed BEFORE this change, executed by value.
 
-    Read from HEAD~1 rather than a sha literal: a sha that is not on this
-    branch's first-parent history makes the control skip itself, and a skipped
-    control is indistinguishable from a passing one in the summary line.
+    Read from PRE_FIX_COMMIT rather than a sha that slides, or from HEAD~1,
+    which is how this control came to date itself from a blob that already
+    carried the fix.
     """
     import importlib.util
     import subprocess
 
-    out = subprocess.run(["git", "show", "HEAD~1:comms-lane/vllm_canary.py"],
+    out = subprocess.run(["git", "show",
+                          "%s:comms-lane/vllm_canary.py" % PRE_FIX_COMMIT],
                          cwd=str(ROOT), capture_output=True)
     if out.returncode != 0:
-        pytest.skip("no parent commit to date the blob from")
+        # NOT a skip: a control that skips is not a control, and this repo has
+        # already been burned by one that skipped itself into looking green.
+        raise AssertionError(
+            "cannot materialise the pinned pre-fix commit %s: %s"
+            % (PRE_FIX_COMMIT, out.stderr.decode("utf-8", "replace")))
     path = tmp_path / "vllm_canary_pre_fix.py"
     path.write_bytes(out.stdout)
     name = "vllm_canary_pre_fix"
