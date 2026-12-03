@@ -181,10 +181,35 @@ def summarize(records: list[dict]) -> dict:
         "samples": len(records),
         "sampled": len(reachable),
         "unreachable": len(unreachable),
-        "counter_resets": len(resets),
-        "counter_series_disappeared": vanished,
-        "preemptions_in_window": preemptions,
-        "requests_in_window": requests,
+        "counter_resets": (len(resets) if reachable else None),
+        # A ZERO OVER ZERO SUCCESSFUL READS IS NOT A MEASUREMENT.
+        #
+        # MEASURED 2026-12-12 against the stopped 5080 endpoint
+        # (`--interval 5 --samples 2`, connection refused twice):
+        #
+        #     sampled 0, unreachable 2, counter_resets 0 over 7s
+        #     preemptions in window 0, requests 0, per-request None
+        #
+        # `counter_resets: 0` is the field this tool exists to publish -- a
+        # restart between samples is the single most important event in a
+        # window. Over zero successful reads it does not mean "no restart"; it
+        # means "never looked", and the two have opposite responses (re-verify
+        # the lane vs. diagnose an exporter). The same applies to the
+        # preemption and request totals, which are sums over an empty set.
+        #
+        # `sampled` does distinguish them, but a consumer reads a key, not the
+        # sentence around it: anything testing `counter_resets == 0` for health
+        # is told the lane is clean by a window that measured nothing.
+        #
+        # So the unmeasured state is named in the value itself. `None` is the
+        # only zero-adjacent answer that cannot be misread as a reading, and
+        # `readings` states which case this is without requiring the reader to
+        # cross-reference `sampled`. `--read` already treats a history with no
+        # samples as unusable; this makes the live summary agree with it.
+        "readings": "measured" if reachable else "unmeasured_no_reads",
+        "preemptions_in_window": preemptions if reachable else None,
+        "requests_in_window": requests if reachable else None,
+        "counter_series_disappeared": vanished if reachable else None,
         # The distinction that matters: no preemptions in a window where nothing
         # was served is not "no preemptions under load".
         "preemptions_per_request": (preemptions / requests) if requests else None,
@@ -265,6 +290,18 @@ def staleness(records: list[dict], now: float | None = None,
     }
 
 
+def _shown(value):
+    """A counter this window never observed prints as UNMEASURED, not 0.
+
+    MEASURED 2026-12-12 against the stopped 5080 endpoint: the live summary
+    printed `counter_resets 0` over two refused connections, because the sum
+    over an empty set of samples is 0 and `%g`/`%d` render it as a reading. A
+    reader testing `counter_resets == 0` for health was told the lane was clean
+    by a window that looked at nothing.
+    """
+    return "UNMEASURED" if value is None else ("%g" % value)
+
+
 def report_history(path: str, now: float | None = None,
                    interval: float = DEFAULT_INTERVAL) -> dict:
     """Everything a reader needs from a finished history, including its freshness."""
@@ -292,12 +329,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.read is not None:
         result = report_history(args.read, interval=args.interval)
         print("  history: " + str(result["path"]))
-        print("  samples %d, sampled %d, unreachable %d, counter_resets %d over %.0fs"
+        print("  samples %d, sampled %d, unreachable %d, counter_resets %s over %.0fs"
               % (result["samples"], result["sampled"], result["unreachable"],
-                 result["counter_resets"], result["window_seconds"]))
-        print("  preemptions %g, requests %g, per-request %s"
-              % (result["preemptions_in_window"], result["requests_in_window"],
-                 result["preemptions_per_request"]))
+                 _shown(result["counter_resets"]), result["window_seconds"]))
+        print("  preemptions %s, requests %s, per-request %s"
+              % (_shown(result["preemptions_in_window"]),
+                 _shown(result["requests_in_window"]),
+                 _shown(result["preemptions_per_request"])))
         for problem in result["problems"]:
             print("  PROBLEM " + problem)
         if result["stale"]:
@@ -355,12 +393,17 @@ def main(argv: list[str] | None = None) -> int:
 
     result = summarize(records)
     print()
-    print("  sampled %d, unreachable %d, counter_resets %d over %.0fs"
-          % (result["sampled"], result["unreachable"], result["counter_resets"],
-             result["window_seconds"]))
-    print("  preemptions in window %g, requests %g, per-request %s"
-          % (result["preemptions_in_window"], result["requests_in_window"],
-             result["preemptions_per_request"]))
+    print("  sampled %d, unreachable %d, counter_resets %s over %.0fs"
+          % (result["sampled"], result["unreachable"],
+             _shown(result["counter_resets"]), result["window_seconds"]))
+    print("  preemptions in window %s, requests %s, per-request %s"
+          % (_shown(result["preemptions_in_window"]),
+             _shown(result["requests_in_window"]),
+             _shown(result["preemptions_per_request"])))
+    if not result["sampled"]:
+        print("  UNMEASURED: %d sample(s) attempted and NONE read the endpoint, "
+              "so the counters above were never observed -- this is not a clean "
+              "window" % result["samples"])
     with open(args.out, "a", encoding="utf-8") as handle:
         handle.write(json.dumps({"summary": result}) + "\n")
     # A LIVE RUN THAT SAMPLED NOTHING IS NOT A SUCCESSFUL RUN.
