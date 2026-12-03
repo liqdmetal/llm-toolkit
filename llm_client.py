@@ -113,6 +113,37 @@ def _token_usage(resp, prompt, content):
     }
 
 
+def _answer_state(resp):
+    """Whether the reply carries text a caller can use, and if not, why not.
+
+    Same three-plus-one states bench_local.py publishes for the OpenAI-shaped
+    lane, because one variable with two rules is how these lanes diverge:
+
+    ``answered``               `response` carries non-empty text.
+    ``budget_spent_thinking``  `response` is empty and `thinking` is not:
+                               the budget went to reasoning and produced no
+                               answer. MEASURED above at num_predict=32.
+    ``empty``                  `response` present and empty, no thinking
+                               reported: nothing to use.
+    ``unreported``             no `response` key at all: the server never
+                               said. Not the same as an empty answer -- and
+                               NOT what a pre-fix `get("response", "")`
+                               collapses it into.
+
+    ABSENT IS NOT ZERO on this axis too: a missing field is `unreported`,
+    never `empty`, and never `answered`.
+    """
+    if "response" not in resp:
+        return "unreported"
+    text = resp.get("response")
+    if isinstance(text, str) and text.strip():
+        return "answered"
+    thinking = resp.get("thinking")
+    if isinstance(thinking, str) and thinking.strip():
+        return "budget_spent_thinking"
+    return "empty"
+
+
 def local_chat(messages, model="qwen3.8-uncensored:27b",
                base="http://localhost:11434", max_tokens=4096,
                temperature=0.7, **kwargs):
@@ -158,17 +189,55 @@ def local_chat(messages, model="qwen3.8-uncensored:27b",
         with urllib.request.urlopen(req, timeout=120) as r:
             resp = json.loads(r.read().decode())
         content = resp.get("response", "")
+        answer = _answer_state(resp)
         # Ollama /api/generate can return empty response when model is still
         # loading (done_reason='load') - treat as failed so the router falls
         # through to aux.
         if not content and resp.get("done_reason") == "load":
             return {"ok": False, "error": "model still loading (VRAM)",
                     "provider": "local"}
+        # A LANE THAT RETURNED NO TEXT DID NOT ANSWER.
+        #
+        # MEASURED 2026-12-10 against the 3090's ollama lane
+        # (192.168.1.124:11434, qwen3.5:27b, temperature 0, prompt "Reply
+        # with exactly: STACK OK"):
+        #
+        #     num_predict   response   thinking   eval_count   done_reason
+        #     32            ""         112 ch     32           length
+        #     256           "STACK OK" 748 ch     211          stop
+        #
+        # At 32 tokens every token went to thinking and `response` came back
+        # empty. THIS CLIENT REPORTED THAT AS A SUCCESS: ok=True, content="",
+        # tokens completed=32 with basis "measured", and chat() handed it to
+        # the caller as the model's answer. The receipt looked healthy on
+        # every axis that had a number -- 32 measured completion tokens -- and
+        # said nothing about the answer being absent. bench_local.py already
+        # names this axis for the OpenAI-shaped lane (answered /
+        # budget_spent_thinking / empty / unreported); this client, which is
+        # the one the reference gateway routes through, had no such axis.
+        #
+        # The fix keeps the load branch above untouched (it names its own
+        # cause and still returns no tokens) and refuses any other answerless
+        # reply so the router falls through to aux instead of banking an
+        # empty string. `think: false` is the measured lever against the
+        # cause -- the same body returned "STACK OK" in 3 tokens -- but it is
+        # NOT sent here: suppressing reasoning by default is a behaviour
+        # change for every caller on this lane, not an honesty fix.
+        if answer != "answered":
+            return {
+                "ok": False,
+                "error": f"local lane returned no answer text ({answer})",
+                "provider": "local",
+                "model": model,
+                "answer_state": answer,
+                "tokens": _token_usage(resp, prompt, content),
+            }
         return {
             "ok": True,
             "content": content,
             "provider": "local",
             "model": model,
+            "answer_state": answer,
             "tokens": _token_usage(resp, prompt, content),
         }
     except Exception as e:
