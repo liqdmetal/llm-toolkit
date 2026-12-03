@@ -938,6 +938,35 @@ def _pair_verdict(rows, host, model):
 
     None means the question could not be answered -- host absent from the probed
     rows, host down, or listing gated -- and is never folded into False.
+
+    A PLACEHOLDER ADDRESS IS ITS OWN CAUSE, checked BEFORE `reachable`.
+
+    MEASURED 2026-12-14 at a15248c, one live run of this probe over the real
+    roster. shape.py's ladder rung 1 is http://203.0.113.11:11434, an RFC 5737
+    TEST-NET address, so `probe()` marks its row
+
+        address_is_placeholder        True
+        address_placeholder_reason    documentation address in 203.0.113.0/24
+                                      (RFC 5737 TEST-NET)
+        unreachable_cause             placeholder_address
+
+    and the report's own section [3] says of those rows, correctly, "configured
+    address is a placeholder, so no real machine was dialled". But the [shaper]
+    line for the SAME host -- emitted from this function -- read
+
+        shaping host http://203.0.113.11:11434 (3090) did not answer --
+        URLError: <urlopen error timed out> -- so whether it carries
+        'qwen3.5:27b' was NOT established
+
+    Two opposite accounts of one event in one report: "never dialled" and "dialled
+    and timed out". The second is the one an operator acts on, and it is false --
+    the 3090 was never contacted at that address, because that address is not the
+    3090. Chasing it means chasing a slow host that does not exist, while the
+    real reason the token lever is off (the ladder points at a documentation
+    address) is stated a few lines away and reads as unrelated.
+
+    The distinction the row already carries is the fix: a placeholder is not a
+    dead host, exactly as "never probed" is not "probed and found empty".
     """
     key = host.rstrip("/")
     row = next((r for r in rows
@@ -947,6 +976,12 @@ def _pair_verdict(rows, host, model):
                 "%s is not one of the probed lanes, so whether it carries %r "
                 "was NOT established" % (key, model), None, None)
     lane = row.get("lane")
+    if row.get("address_is_placeholder"):
+        return (None,
+                "shaping host %s (%s) was NEVER DIALLED -- %s -- so whether it "
+                "carries %r is not a property of any real machine"
+                % (key, lane, row.get("address_placeholder_reason")
+                   or "placeholder address", model), None, lane)
     if not row.get("reachable"):
         return (None,
                 "shaping host %s (%s) did not answer -- %s -- so whether it "
