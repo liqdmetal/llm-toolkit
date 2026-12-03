@@ -560,11 +560,40 @@ def summary(records: list[dict]) -> dict:
     for record in tagged:
         for name in scored_tags(record):
             counts[name] = counts.get(name, 0) + 1
+
+    # THE BUDGET EACH EXHAUSTED TURN RAN UNDER. The remedy below used to name
+    # BASE_BUDGET (the 96-token default) for every case, but a case carrying a
+    # LONG_FORM_BUDGET runs at the LARGER number, and `budget_for` takes the max
+    # of the case's own budget and the operator's floor. MEASURED 2026-12-03 on
+    # this module: every floor from 97 to 700 leaves the overlong arm at 700, so
+    # the one action the NOTE recommended changed nothing on the very turns it
+    # named -- the same "remedy that does not exist" defect as the flag that the
+    # parser used to reject, one layer further in.
+    exhausted_budgets: dict[str, int] = {}
+    for record in budget_exhausted:
+        case = record.get("case")
+        if not isinstance(case, str) or not case:
+            continue
+        params = record.get("params") or {}
+        own = params.get("max_tokens")
+        if isinstance(own, bool) or not isinstance(own, int):
+            try:
+                own = int(own)
+            except (TypeError, ValueError):
+                # A row that does not record its budget cannot be given a floor
+                # that provably raises it, so it is named as unrecorded rather
+                # than assigned an invented number.
+                continue
+        exhausted_budgets[case] = max(exhausted_budgets.get(case, own), own)
+
     return {
         "measured": len(measured),
         "unmeasured": len(unmeasured),
         "tagged": len(tagged),
         "budget_exhausted": len(budget_exhausted),
+        "budget_exhausted_cases": dict(sorted(exhausted_budgets.items())),
+        "budget_floor_to_raise": (max(exhausted_budgets.values()) + 1
+                                  if exhausted_budgets else None),
         "scored": len(scored),
         "garble_rate": (round(len(tagged) / len(scored), 4) if scored else None),
         "tag_counts": dict(sorted(counts.items())),
@@ -740,13 +769,34 @@ def main(argv: list[str] | None = None) -> int:
         # NOTE recommended was the one the tool would not accept. The flag is
         # real now, and the NOTE states the budget that actually ran so a second
         # run is comparable rather than merely different.
+        #
+        # AND THE NUMBER IT NAMED HAD TO BE THE RIGHT ONE. It named BASE_BUDGET
+        # (96) for every case, but a case carrying a LONG_FORM_BUDGET runs at
+        # that larger number and `budget_for` takes the MAX of the case's own
+        # budget and the operator's floor. MEASURED 2026-12-03 on this module:
+        # floors of 97, 256, 512 and 700 all left the `overlong` arm at 700, so
+        # the operator could follow the NOTE to the letter and change nothing on
+        # the very turns it named -- a remedy that does not exist, one layer in
+        # from the flag that did not exist. The floor now comes from the runs
+        # that were actually cut off.
+        cases = result.get("budget_exhausted_cases") or {}
+        floor = result.get("budget_floor_to_raise")
+        if cases and floor is not None:
+            named = ", ".join("%s at %d" % (c, b) for c, b in cases.items())
+            remedy = ("--max-tokens above %d" % (floor - 1))
+            tail = ("(cut off: %s; any floor at or below the largest of those "
+                    "leaves that case unchanged)" % named)
+        else:
+            # The rows that were cut off do not record the budget they ran
+            # under, so no floor can be shown to raise them. Saying so is the
+            # honest answer; naming BASE_BUDGET again would repeat the defect.
+            remedy = "a floor above the budget those cases ran under"
+            tail = "(their records do not state that budget, so it is not " \
+                   "quoted here)"
         print("  NOTE       %d turn(s) spent the whole max_tokens before "
-              "emitting content and were NOT scored -- re-run with "
-              "--max-tokens above %d (the budget used here was %s) or this "
-              "run measured no answer on them"
-              % (result["budget_exhausted"], BASE_BUDGET,
-                 args.max_tokens if args.max_tokens is not None
-                 else "%d, the default" % BASE_BUDGET))
+              "emitting content and were NOT scored -- re-run with %s %s or "
+              "this run measured no answer on them"
+              % (result["budget_exhausted"], remedy, tail))
     history = result["history"]
     if not history["readable"]:
         # NOT a zero. A comparison that was never made must not read as "no
