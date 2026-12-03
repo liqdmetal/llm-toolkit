@@ -1348,11 +1348,48 @@ def main(argv):
                            for r in not_lanes)))
     idle = [r for r in local if r["resident"] is not None and not r["serving"]]
     unread = [r for r in local if r["resident"] is None]
+    # THREE OPPOSITE REMEDIES WORE ONE PHRASE, and the same report gave one of
+    # these lanes the OPPOSITE account a few lines above it. "residency unread"
+    # was computed from `resident is None` alone, which is true when the
+    # address was never a real machine, when the daemon is dead, and when the
+    # daemon answered but /api/ps failed -- and their fixes are, in order: name
+    # a real address, start the daemon, fix the read. MEASURED 2026-12-03 at
+    # a1117d0 against the run's own row shapes: the 3090 was printed under
+    # "residency unread" while section [3] of the SAME report listed it under
+    # "NOT MEASURED -- configured address is a placeholder, so no real machine
+    # was dialled", and 3090-defiant was printed there while its own table row
+    # read DOWN -- URLError actively refused. A reader told to go look at the
+    # /api/ps read would restart nothing on a card whose daemon was fine and
+    # would rewrite an address that was only ever a placeholder.
+    # The bucket stays (it is what keeps these lanes out of the SERVING
+    # numerator); each cause inside it is now named separately, and an
+    # unrecognised cause stays unclassified rather than being folded into any
+    # of them.
+    def _unread_cause(r):
+        if r.get("unreachable_cause") == "placeholder_address":
+            return "never_dialled"
+        if not r["reachable"]:
+            return "daemon_dead"
+        if r.get("resident_error") is not None:
+            return "residency_read_failed"
+        return "unclassified"
     if local:
         detail = ", ".join(r["lane"] for r in idle) or "none"
         if unread:
-            detail += "; residency unread: " + ", ".join(
-                r["lane"] for r in unread)
+            by_cause = {}
+            for r in unread:
+                by_cause.setdefault(_unread_cause(r), []).append(r["lane"])
+            parts = []
+            for cause, word in (
+                    ("never_dialled", "never dialled -- placeholder address"),
+                    ("daemon_dead", "daemon dead -- the address was dialled and "
+                                    "refused: start it"),
+                    ("residency_read_failed", "reachable but /api/ps failed: "
+                                              "fix the read"),
+                    ("unclassified", "residency unread, cause unstated")):
+                if by_cause.get(cause):
+                    parts.append("%s (%s)" % (word, ", ".join(by_cause[cause])))
+            detail += "; residency unread: " + "; ".join(parts)
         print("[%d/%d] local lanes SERVING (idle: %s)"
               % (len(local) - len(idle) - len(unread), len(local), detail))
         # MEASURED spare capacity, which is not the same claim as the host line
