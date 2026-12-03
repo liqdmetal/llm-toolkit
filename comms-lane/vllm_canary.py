@@ -66,16 +66,34 @@ SAMPLED = {"temperature": 0.7, "top_p": 0.8, "top_k": 20,
 #: and at 96 tokens that arm never gets far enough to have a tail worth scoring.
 LONG_FORM_BUDGET = {"overlong": 700}
 
+#: The smallest budget any case is measured under, i.e. what `--max-tokens` has to
+#: beat to change anything. Kept a named constant because the flag's refusal
+#: message and its floor both have to agree with the dicts above, and a second
+#: literal is how two readers of one rule come to disagree.
+BASE_BUDGET = min(int(params["max_tokens"]) for params in (GREEDY, SAMPLED))
 
-def budget_for(case, params):
+
+def budget_for(case, params, override=None):
     """The params for one case, with its own max_tokens when it needs one.
 
     Returns a COPY so the module-level GREEDY/SAMPLED dicts are never mutated --
     an override that leaked into the shared dict would silently give every later
     case the long budget too.
+
+    `override` is a FLOOR, never a cap. MEASURED 2026-12-14: this function was the
+    remedy's missing half. The budget_exhausted NOTE told the operator to "raise
+    --max-tokens" and the parser rejected that flag outright (rc=2, `unrecognized
+    arguments: --max-tokens 256`), so the one action the tool recommended could
+    not be taken. A raise that also CAPS would be the same defect rotated: an
+    operator who passed 256 would silently cut the overlong arm from 700 to 256
+    and lose the tail the arm exists to score. So each case keeps the larger of
+    its own requirement and the operator's floor, and a floor below BASE_BUDGET
+    is refused by the parser rather than silently doing nothing.
     """
-    limit = LONG_FORM_BUDGET.get(case)
-    if limit is None:
+    limit = LONG_FORM_BUDGET.get(case, int(params["max_tokens"]))
+    if override is not None:
+        limit = max(limit, int(override))
+    if limit == int(params["max_tokens"]):
         return params
     return dict(params, max_tokens=limit)
 
@@ -576,7 +594,26 @@ def main(argv: list[str] | None = None) -> int:
                              "DIVERGENT at 2 and above, so a sequential-only "
                              "canary cannot see a fault that needs a batch. "
                              "1 keeps the original sequential behaviour.")
+    parser.add_argument("--max-tokens", type=int, default=None,
+                        metavar="N",
+                        help="FLOOR on every case's token budget, for reasoning "
+                             "models that spend the whole default before "
+                             "emitting content. Must exceed the %d-token "
+                             "default to change anything (a lower value is "
+                             "refused rather than silently ignored), and it "
+                             "never caps a case that already needs more -- "
+                             "the overlong arm keeps %d."
+                             % (BASE_BUDGET,
+                                LONG_FORM_BUDGET["overlong"]))
     args = parser.parse_args(argv)
+    if args.max_tokens is not None and args.max_tokens <= BASE_BUDGET:
+        # REFUSED, NOT IGNORED. A floor at or below the default leaves every
+        # case exactly as it was, so accepting it would produce a run the
+        # operator believes was reconfigured and was not -- the "a value that
+        # passes only because nothing reads it" shape this lane keeps finding.
+        parser.error("--max-tokens %d cannot raise anything: every case already "
+                     "gets at least %d. Pass a value above %d."
+                     % (args.max_tokens, BASE_BUDGET, BASE_BUDGET))
 
     records: list[dict] = []
     for run in range(args.runs):
@@ -585,7 +622,7 @@ def main(argv: list[str] | None = None) -> int:
             system = LONG_SYSTEM if name == "long_system" else None
             for arm_name, params in (("greedy", GREEDY), ("sampled", SAMPLED)):
                 jobs.append((name, prompt, system, arm_name,
-                             budget_for(name, params)))
+                             budget_for(name, params, args.max_tokens)))
 
         if args.concurrency > 1:
             # A BATCHED ARM, because the property under test is batch-shaped.
@@ -632,7 +669,9 @@ def main(argv: list[str] | None = None) -> int:
 
     for _ in range(args.repeat_long):
         record = run_one(args.base_url, args.model,
-                         GOLDEN_PROMPTS[1][1], GREEDY, None, args.timeout)
+                         GOLDEN_PROMPTS[1][1],
+                         budget_for("long_english", GREEDY, args.max_tokens),
+                         None, args.timeout)
         record.update({"case": "long_english", "arm": "greedy_long", "run": "extra"})
         records.append(record)
 
@@ -695,10 +734,19 @@ def main(argv: list[str] | None = None) -> int:
         # NAMED, NOT COUNTED OUT QUIETLY. A run where a third of the turns were
         # cut off before they said anything is not a clean run, and an operator
         # who reads only `tagged` would take it for one.
+        #
+        # THE REMEDY HAS TO EXIST. It prescribed `--max-tokens` for as long as
+        # the flag did not (rc=2, unrecognized argument), so the only action this
+        # NOTE recommended was the one the tool would not accept. The flag is
+        # real now, and the NOTE states the budget that actually ran so a second
+        # run is comparable rather than merely different.
         print("  NOTE       %d turn(s) spent the whole max_tokens before "
-              "emitting content and were NOT scored -- raise --max-tokens or "
-              "this run measured no answer on them"
-              % result["budget_exhausted"])
+              "emitting content and were NOT scored -- re-run with "
+              "--max-tokens above %d (the budget used here was %s) or this "
+              "run measured no answer on them"
+              % (result["budget_exhausted"], BASE_BUDGET,
+                 args.max_tokens if args.max_tokens is not None
+                 else "%d, the default" % BASE_BUDGET))
     history = result["history"]
     if not history["readable"]:
         # NOT a zero. A comparison that was never made must not read as "no
