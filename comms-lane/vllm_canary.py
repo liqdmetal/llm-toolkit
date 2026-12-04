@@ -253,6 +253,45 @@ def nonfinite_logprobs(logprobs: list[float] | None) -> bool:
     return any(not math.isfinite(lp) for lp in logprobs)
 
 
+#: The canary reported `unreachable` for every connection failure and printed
+#: that one word, so three situations with OPPOSITE remedies read identically in
+#: the run log -- the same collapse `vllm_metrics_history.failure_cause` was
+#: written to remove from the sampler next door.
+#:
+#: MEASURED 2026-12-04 with the 5080 stopped, driving `run_one` directly:
+#:
+#:     refused port       status=unreachable detail='<urlopen error [WinError
+#:                        10061] No connection could be made ...>'
+#:     unresolvable host  status=unreachable detail='<urlopen error [Errno
+#:                        11001] getaddrinfo failed>'
+#:
+#: Both rendered as exactly `UNMEASURED unreachable`. The true cause was in
+#: `detail`, which the summary never printed, so an operator reading the run saw
+#: one sentence for "start the daemon" and "the address is wrong".
+#:
+#: The wrapper name is KEPT as the fallback, so an inner type this table does not
+#: know still reports something rather than being folded into a cause it is not.
+_CONNECT_CAUSE = {
+    "ConnectionRefusedError": "connection_refused",
+    "ConnectionResetError": "connection_reset",
+    "ConnectionAbortedError": "connection_aborted",
+    "gaierror": "dns_resolution_failed",
+    "herror": "dns_resolution_failed",
+    "TimeoutError": "connect_timed_out",
+    "socket.timeout": "connect_timed_out",
+    "SSLError": "tls_failed",
+    "SSLCertVerificationError": "tls_certificate_rejected",
+}
+
+
+def connect_cause(exc: BaseException) -> str:
+    """The cause of an unreachable turn, not the type urllib wrapped it in."""
+    inner = getattr(exc, "reason", None)
+    if inner is None:
+        return type(exc).__name__
+    return _CONNECT_CAUSE.get(type(inner).__name__, type(inner).__name__)
+
+
 def _post(url: str, payload: dict, timeout: float) -> dict:
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
@@ -284,7 +323,11 @@ def run_one(base_url: str, model: str, prompt: str, params: dict,
                 "detail": exc.read().decode("utf-8", "replace")[:400],
                 "prompt": prompt, "params": params, "system": system}
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        return {"status": "unreachable", "detail": str(exc)[:400],
+        # `status` stays "unreachable" -- every consumer and every stored
+        # record already speaks it. `cause` is the new field that makes the
+        # line readable.
+        return {"status": "unreachable", "cause": connect_cause(exc),
+                "detail": str(exc)[:400],
                 "prompt": prompt, "params": params, "system": system}
     except json.JSONDecodeError as exc:
         return {"status": "unparseable", "detail": str(exc)[:400],
@@ -658,6 +701,18 @@ def summary(records: list[dict]) -> dict:
     }
 
 
+def _stated(record: dict) -> str:
+    """The status, plus its cause when the record names one.
+
+    A record whose `cause` is absent -- every fixture predating this field,
+    and every non-connection status -- prints the bare word exactly as
+    before. Absent is not "unknown cause"; it is "this status has no
+    sub-cause", and inventing one would be the same defect in reverse.
+    """
+    cause = record.get("cause")
+    return "%s (%s)" % (record.get("status"), cause) if cause else str(record.get("status"))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Score a live vLLM endpoint for garble signatures.")
@@ -732,7 +787,8 @@ def main(argv: list[str] | None = None) -> int:
                              str(record["completion_tokens"]) + " tok"))
                 else:
                     print("  %-20s %-8s c%-2d run%d  UNMEASURED %s"
-                          % (name, arm_name, args.concurrency, run + 1, state))
+                          % (name, arm_name, args.concurrency, run + 1,
+                             _stated(record)))
             continue
 
         for name, prompt, system, arm_name, params in jobs:
@@ -748,7 +804,7 @@ def main(argv: list[str] | None = None) -> int:
                              str(record["completion_tokens"]) + " tok"))
                 else:
                     print("  %-20s %-8s run%d  UNMEASURED %s"
-                          % (name, arm_name, run + 1, state))
+                          % (name, arm_name, run + 1, _stated(record)))
 
     for _ in range(args.repeat_long):
         record = run_one(args.base_url, args.model,
