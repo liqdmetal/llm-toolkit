@@ -75,6 +75,33 @@ EXIT_UNREACHABLE = 2
 EXIT_HTTP_ERROR = 3
 EXIT_UNPARSEABLE = 4
 
+#: ONE WORD FOR "START THE DAEMON" AND "THE ADDRESS IS WRONG". MEASURED
+#: 2026-12-04 on DESKTOP-V52NF2O against raw-socket truth: a refused port
+#: (WinError 10061), an unresolvable host (gaierror 11001) and a blackholed
+#: address (TimeoutError) all reached measure() as `unreachable`, so the one
+#: word headed three opposite remedies. The class name is KEPT as the
+#: fallback, so an inner type this table does not know still reports
+#: something rather than being folded into a cause it is not.
+_CONNECT_CAUSE = {
+    "ConnectionRefusedError": "connection_refused",
+    "ConnectionResetError": "connection_reset",
+    "ConnectionAbortedError": "connection_aborted",
+    "gaierror": "dns_resolution_failed",
+    "herror": "dns_resolution_failed",
+    "TimeoutError": "connect_timed_out",
+    "socket.timeout": "connect_timed_out",
+    "SSLError": "tls_failed",
+    "SSLCertVerificationError": "tls_certificate_rejected",
+}
+
+
+def connect_cause(exc: BaseException) -> str:
+    """Which connection failure this was, not the type urllib wrapped."""
+    inner = getattr(exc, "reason", None)
+    if inner is None:
+        return type(exc).__name__
+    return _CONNECT_CAUSE.get(type(inner).__name__, type(inner).__name__)
+
 
 class MeasureFailure(Exception):
     """A request that produced no usable reply, with the cause named.
@@ -82,6 +109,14 @@ class MeasureFailure(Exception):
     `cause` is one of "unreachable", "http_error", "unparseable" -- never the
     transport exception's class name, because URLError is both a refusal and a
     timeout and the two do not share a remedy.
+
+    THAT SENTENCE DESCRIBED THE FIX AND THE CODE DID THE OPPOSITE. All three
+    of those reach `cause == "unreachable"`, so the word named the FAMILY and
+    nothing named the member. `connect_cause` now carries the member
+    (connection_refused / dns_resolution_failed / connect_timed_out / ...)
+    while `cause` keeps the family word, because the exit code table and every
+    existing caller read it. A failure with no connect_cause prints the bare
+    family word rather than inventing one.
     """
 
     CODES = {
@@ -90,10 +125,22 @@ class MeasureFailure(Exception):
         "unparseable": EXIT_UNPARSEABLE,
     }
 
-    def __init__(self, cause: str, detail: str) -> None:
+    def __init__(self, cause: str, detail: str,
+                 connect_cause: str | None = None) -> None:
         self.cause = cause
+        self.connect_cause = connect_cause
         self.detail = detail
         super().__init__("%s: %s" % (cause, detail))
+
+    def label(self) -> str:
+        """The cause as an operator should read it.
+
+        A refusal and a timeout are both `unreachable` and are not the same
+        problem, so when the member is known it is printed beside the family.
+        """
+        if self.connect_cause:
+            return "%s (%s)" % (self.cause, self.connect_cause)
+        return self.cause
 
     @property
     def exit_code(self) -> int:
@@ -127,11 +174,13 @@ def measure(base_url: str, model: str, prompt: str, max_tokens: int,
                 "fault and NOT a dead lane" % (exc.code, url, completed, runs),
             ) from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            member = connect_cause(exc)
             raise MeasureFailure(
                 "unreachable",
-                "%s -- nothing served %s (%d of %d run(s) completed), so no "
-                "rate exists to read into a zero; probe the lane first"
-                % (exc, url, completed, runs),
+                "%s [%s] -- nothing served %s (%d of %d run(s) completed), "
+                "so no rate exists to read into a zero; probe the lane first"
+                % (exc, member, url, completed, runs),
+                connect_cause=member,
             ) from exc
         try:
             body = json.loads(raw.decode("utf-8", "replace"))
@@ -208,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
     except MeasureFailure as failure:
         # To STDOUT, not stderr: a wrapper that reads only stdout must still be
         # told which remedy applies, and this line is the whole result.
-        print("  UNMEASURED (%s): %s" % (failure.cause, failure.detail))
+        print("  UNMEASURED (%s): %s" % (failure.label(), failure.detail))
         return failure.exit_code
     result = decode_rate(short, long)
 
