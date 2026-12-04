@@ -649,6 +649,35 @@ def _listing_silence_reason(reason):
         return ("accepted no TCP connection (TimeoutError) -- the host was "
                 "dialled and did not answer, which is not a bad read; check that "
                 "host and its firewall")
+    # A NAME THAT DOES NOT RESOLVE AND A ROUTE THAT DOES NOT EXIST ARE NOT BAD
+    # READS. MEASURED 2026-12-10 by driving _installed_models_and_silence with a
+    # prober raising each family: refused and timeout were named, and these two
+    # returned None -- so both fell through to the same sentence a LIVE server
+    # with an unparseable body gets:
+    #
+    #     <url> listing unreadable (cannot tell whether 'm' is present)
+    #
+    # Three facts, three opposite remedies, one sentence: fix a DNS/hosts entry
+    # or a typo, versus bring up a route or the VPN, versus fix the read. This
+    # module has already separated the placeholder, wrong-protocol, key-gated
+    # and dead-daemon forms of the class; the name and route forms were the two
+    # left, and they are exactly the ones a redacted/renamed host produces --
+    # the commonest way to get here.
+    if isinstance(reason, socket.gaierror):
+        return ("does not resolve to an address (%s) -- the name lookup failed, "
+                "so no host was ever dialled; fix the host name or the DNS/hosts "
+                "entry" % (getattr(reason, "strerror", None) or reason))
+    # 10051 = network unreachable, 10065 = no route to host. Checked on BOTH
+    # attributes: on this box a Windows socket OSError carries the code in
+    # `errno` (10065) with `winerror` None, and my first draft read only
+    # `winerror`, so this arm returned None and the fix measured nothing.
+    if isinstance(reason, OSError) and (
+            getattr(reason, "winerror", None) in (10051, 10065)
+            or getattr(reason, "errno", None) in (10051, 10065)):
+        # 10051 = network unreachable, 10065 = no route to host.
+        return ("is unreachable at the network layer (%s) -- nothing refused the "
+                "connection because no route exists; bring up the route, the "
+                "interface or the VPN" % (reason,))
     return None
 
 
@@ -673,8 +702,21 @@ def _installed_models_and_silence(ollama: str | None, timeout: float):
         return None, _listing_silence_reason(getattr(e, "reason", e))
     except (TimeoutError, ConnectionRefusedError) as e:
         return None, _listing_silence_reason(e)
-    except (OSError, ValueError):
-        return None, None
+    except (OSError, ValueError) as e:
+        # THE CATCH-ALL WAS DISCARDING A NAMED CAUSE. MEASURED 2026-12-10 by
+        # driving _installed_models_and_silence with a prober raising each
+        # family: a raw socket.gaierror and a raw OSError(10065) are neither
+        # URLError nor in the tuple above, so both landed here and both became
+        # `(None, None)` -- the classifier that had just learned to name them was
+        # never consulted, and the operator got the generic "listing unreadable"
+        # sentence. urlopen normally wraps these in URLError, but "normally" is
+        # why the hole went unnoticed: any caller whose resolver raises directly
+        # (a custom opener, a patched socket) lost the cause.
+        #
+        # ValueError keeps its silence through the classifier itself, which
+        # returns None for it: a body that will not parse is a bad READ on a host
+        # that answered, so no connection fact is established.
+        return None, _listing_silence_reason(e)
     return {m.get("name") for m in doc.get("models", []) if m.get("name")}, None
 
 
