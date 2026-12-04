@@ -147,6 +147,70 @@ def diff(previous: dict[str, float] | None, current: dict[str, float]) -> dict:
             "counters_vanished": counters_vanished}
 
 
+#: The `reason` a connection failure publishes. ONE CAUSE PER REMEDY.
+#:
+#: MEASURED 2026-12-04 on DESKTOP-V52NF2O at blob 0088b693: `sample_once`
+#: published `type(exc).__name__`, and for every connection failure urllib
+#: raises the SAME wrapper type `URLError`, so three mutually exclusive
+#: situations all wrote the identical string `URLError` into the history:
+#:
+#:     http://127.0.0.1:8000/metrics          refused (errno 10061)  -> 'URLError'
+#:     http://no-such-host....invalid/metrics DNS getaddrinfo failed  -> 'URLError'
+#:     http://10.255.255.1:8000/metrics       connect timed out      -> 'URLError'
+#:
+#: The remedies are opposite and only one is ever right: a refused port means
+#: the daemon is DOWN (start it), a DNS failure means the ADDRESS is wrong (no
+#: amount of restarting helps), and a timeout means the host is unreachable or
+#: overloaded (check the route and the load). `URLError` also collides with no
+#: diagnosis at all: it is the wrapper's name, i.e. "something in urllib
+#: failed", which is true of all three and therefore tells an operator nothing.
+#:
+#: This is the axis the tool exists for -- a sampler that reports WHY it could
+#: not read is the whole point of recording an UNREACHABLE line instead of
+#: skipping the interval -- so the cause is unwrapped from `URLError.reason`,
+#: which is where urllib keeps the real exception.
+#:
+#: The wrapper name is KEPT as the fallback for an inner type not named here,
+#: so an unrecognised failure still reports something rather than being folded
+#: into a known cause it is not.
+_CAUSE_BY_INNER_TYPE = {
+    "ConnectionRefusedError": "connection_refused",
+    "ConnectionResetError": "connection_reset",
+    "ConnectionAbortedError": "connection_aborted",
+    "gaierror": "dns_resolution_failed",
+    "herror": "dns_resolution_failed",
+    "TimeoutError": "connect_timed_out",
+    "socket.timeout": "connect_timed_out",
+    "SSLError": "tls_failed",
+    "SSLCertVerificationError": "tls_certificate_rejected",
+}
+
+
+def failure_cause(exc: BaseException) -> str:
+    """Name the cause of a failed read, not the wrapper urllib raised it in.
+
+    Returns one of the `_CAUSE_BY_INNER_TYPE` values, or the inner type's own
+    name when it is not one this table knows, or the outer type's name when the
+    exception carries no inner cause at all (a bare `TimeoutError`/`OSError`
+    raised before urllib wrapped anything, which is a real path here because
+    the `except` below catches those types directly too).
+    """
+    inner = getattr(exc, "reason", None)
+    if inner is None:
+        return type(exc).__name__
+    inner_name = type(inner).__name__
+    known = _CAUSE_BY_INNER_TYPE.get(inner_name)
+    if known:
+        return known
+    # An `ssl.SSLError` reaches here as `ssl.SSLError` in some builds and as a
+    # bare `OSError` with an ssl errno in others; the table above covers the
+    # named form, and an unnamed one keeps its own name rather than borrowing
+    # a cause it was not measured to have.
+    if inner_name in ("OSError", "error") and getattr(inner, "errno", None):
+        return "os_error_%s" % inner.errno
+    return inner_name
+
+
 def sample_once(metrics_url: str, timeout: float) -> tuple[dict[str, float] | None, str | None]:
     """Read the endpoint. Returns (values, None) or (None, why-it-failed)."""
     try:
@@ -155,7 +219,7 @@ def sample_once(metrics_url: str, timeout: float) -> tuple[dict[str, float] | No
     except urllib.error.HTTPError as exc:
         return None, "http_%d" % exc.code
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        return None, type(exc).__name__
+        return None, failure_cause(exc)
     values = parse(body)
     if not values:
         # An endpoint that answers 200 with no vllm: series is NOT a quiet
