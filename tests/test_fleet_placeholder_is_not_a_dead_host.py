@@ -75,12 +75,46 @@ def _dead_row(url="http://127.0.0.1:9"):
 
 
 def _prefix_source():
+    """The pinned pre-fix source, decoded deliberately.
+
+    MEASURED 2026-12-04: this read was `subprocess.run(..., text=True)` with no
+    `encoding=`, so the bytes were decoded with the LOCALE codec -- cp1252 on
+    this box (`locale.getpreferredencoding(False)` -> cp1252, `sys.flags.utf8_mode`
+    -> 0). The pinned blob at a15248c is 82,695 B of VALID UTF-8 that is NOT
+    valid cp1252: byte 0x9d sits at offset 36,250 and is undefined in cp1252, so
+    the reader thread died with `UnicodeDecodeError: 'charmap' codec can't decode
+    byte 0x9d in position 36250` and `blob.stdout` came back None.
+
+    The damage was three RED control arms, all reporting the wrong thing:
+
+        test_control_the_pre_fix_module_calls_it_a_timeout
+        test_control_the_pre_fix_module_has_no_placeholder_branch
+        test_control_the_two_verdicts_disagree
+            TypeError: write() argument must be str, not None
+            TypeError: argument of type 'NoneType' is not iterable
+
+    A decode failure wearing the costume of "the pre-fix module did not do the
+    thing", which is precisely the reading that would have made this guard look
+    load-bearing when it was measuring nothing. Read BYTES and decode in
+    process, so the codec is stated rather than inherited from the machine.
+    """
     blob = subprocess.run(
         ["git", "show", "%s:%s" % (PREFIX_COMMIT, PREFIX_FILE)],
-        capture_output=True, text=True, cwd=ROOT)
+        capture_output=True, cwd=ROOT)
     if blob.returncode != 0:
         pytest.skip("pre-fix commit %s unavailable" % PREFIX_COMMIT)
-    return blob.stdout
+    if blob.stdout is None:
+        raise AssertionError(
+            "git show produced no stdout at all (rc=%r, stderr=%r) -- the pinned "
+            "pre-fix blob was never read, so this control cannot measure it"
+            % (blob.returncode, (blob.stderr or b"")[:200]))
+    try:
+        return blob.stdout.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise AssertionError(
+            "the pinned pre-fix blob at %s is not valid UTF-8 (%s); this control "
+            "needs an encoding it can actually decode before it can measure "
+            "anything" % (PREFIX_COMMIT, exc))
 
 
 def _load_prefix():
