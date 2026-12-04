@@ -420,7 +420,8 @@ def drift_state(measured: int, compared: list[str], unmeasurable: list[str]) -> 
     return "not_measured"
 
 
-def history_summary(path: str) -> dict:
+def history_summary(path: str, endpoint: str | None = None,
+                    model: str | None = None) -> dict:
     """What EARLIER runs in this jsonl already recorded, before this one is written.
 
     THE APPEND EXISTS SO DRIFT IS DETECTABLE, and until this function existed the
@@ -437,6 +438,33 @@ def history_summary(path: str) -> dict:
       * file present, no summaries -> an older file whose runs predate the
                                       summary row; prior counts NOT RECOVERABLE
       * path unreadable        -> prior counts NOT MADE (never reported as 0)
+
+    A FOURTH FACT, ADDED 2026-12-19, is which ENDPOINT those prior runs were
+    against. The file is an append-only log of every run this tool has ever
+    made, and nothing recorded or checked the endpoint, so the totals were a
+    sum over whichever machines happened to have been probed into that path
+    before. MEASURED at 8fca85fe by handing it three run-level rows whose
+    `endpoint` was the 3090 and whose `model` was `qwen3.5:27b` while this run
+    was the 5080 with `qwen2.5-0.5b`:
+
+        history_summary(path) -> prior_runs 3, prior_measured 36,
+                                 prior_tagged 15, tag_counts_ever
+                                 {'replacement_char': 15}
+
+    Every one of those figures was a measurement of a DIFFERENT serving stack,
+    published beside this run's own counts as if the two were comparable. The
+    garble question is "does THIS endpoint corrupt text", and a garble floor
+    carried over from another machine answers a question nobody asked -- in
+    either direction: it can hide this endpoint's first fault behind a cleaner
+    history, or send an operator to debug a 5080 using a 3090's evidence.
+
+    The rows already carried `endpoint` and `model`; nothing read them. So the
+    totals are now SPLIT rather than replaced: `prior_runs` keeps meaning "run
+    rows in this file", and `prior_runs_same_endpoint` /
+    `prior_runs_other_endpoint` say how much of it answers this run's question.
+    Passing no endpoint (the old one-argument call) does not scope anything and
+    says so via `scope_stated` -- an unscoped total is exactly the reading this
+    fixes, so it must not be indistinguishable from a scoped one.
     """
     out = {
         "path": path,
@@ -448,6 +476,15 @@ def history_summary(path: str) -> dict:
         "tag_counts_ever": {},
         "turn_rows": 0,
         "malformed_rows": 0,
+        # Which endpoint these prior counts were measured against, and how much
+        # of the file actually belongs to the run asking the question.
+        "scope_stated": bool(endpoint or model),
+        "endpoint": endpoint,
+        "model": model,
+        "prior_runs_same_endpoint": 0,
+        "prior_runs_other_endpoint": 0,
+        "other_endpoints": {},
+        "prior_runs_scope_unknown": 0,
         "note": "",
     }
     if not path:
@@ -487,6 +524,23 @@ def history_summary(path: str) -> dict:
                 out["turn_rows"] += 1
                 continue
             out["prior_runs"] += 1
+            # SCOPE EACH PRIOR ROW BEFORE ACCUMULATING IT. A row that recorded
+            # no endpoint cannot be placed on either side of the split, so it is
+            # counted as unknown rather than silently folded into "same".
+            prior_ep = run.get("endpoint")
+            prior_md = run.get("model")
+            if prior_ep is None and prior_md is None:
+                out["prior_runs_scope_unknown"] += 1
+            elif (endpoint is None and model is None):
+                pass  # no scope asked for; the split is not applied
+            elif ((endpoint is None or prior_ep == endpoint)
+                  and (model is None or prior_md == model)):
+                out["prior_runs_same_endpoint"] += 1
+            else:
+                out["prior_runs_other_endpoint"] += 1
+                label = "%s / %s" % (prior_ep or "?", prior_md or "?")
+                others = out["other_endpoints"]
+                others[label] = others.get(label, 0) + 1
             out["prior_measured"] += int(run.get("measured") or 0)
             out["prior_tagged"] += int(run.get("tagged") or 0)
             out["prior_unmeasured"] += int(run.get("unmeasured") or 0)
@@ -739,7 +793,11 @@ def main(argv: list[str] | None = None) -> int:
     # READ THE HISTORY BEFORE THIS RUN IS APPENDED, or this run's own row would
     # be counted as a PRIOR run the moment it was written.
     if args.jsonl:
-        result["history"] = history_summary(args.jsonl)
+        # The run's OWN endpoint and model, so the prior-run totals can
+        # say how much of the file was measured against the same stack.
+        result["history"] = history_summary(args.jsonl,
+                                            endpoint=args.base_url,
+                                            model=args.model)
     else:
         # No path was given, so no comparison was attempted. This is not "0
         # prior runs" -- the standing class this lane keeps removing is a tool
@@ -748,6 +806,10 @@ def main(argv: list[str] | None = None) -> int:
             "path": "", "readable": False, "prior_runs": 0,
             "prior_measured": 0, "prior_tagged": 0, "prior_unmeasured": 0,
             "tag_counts_ever": {}, "turn_rows": 0, "malformed_rows": 0,
+            "scope_stated": bool(args.base_url and args.model),
+            "endpoint": args.base_url, "model": args.model,
+            "prior_runs_same_endpoint": 0, "prior_runs_other_endpoint": 0,
+            "other_endpoints": {}, "prior_runs_scope_unknown": 0,
             "note": ("no --jsonl given, so there is no history to compare "
                      "against; this run's counts stand alone"),
         }
@@ -812,6 +874,19 @@ def main(argv: list[str] | None = None) -> int:
               "run tagged %d / measured %d"
               % (history["prior_runs"], history["prior_tagged"],
                  history["prior_measured"], ever_tagged, ever_measured))
+        # A TOTAL THAT SUMS ANOTHER MACHINE'S RUNS IS NOT A BASELINE for this
+        # one. State the split whenever the file holds runs from elsewhere.
+        other = history.get("prior_runs_other_endpoint") or 0
+        if other:
+            print("             %d of those prior run(s) were against a "
+                  "DIFFERENT endpoint (%s); those totals are not a baseline "
+                  "for this one"
+                  % (other, ", ".join("%s x%d" % (k, v) for k, v in
+                                       sorted(history["other_endpoints"].items()))))
+        unknown = history.get("prior_runs_scope_unknown") or 0
+        if unknown:
+            print("             %d prior run(s) recorded no endpoint, so they "
+                  "cannot be placed on either side of that split" % unknown)
         if history["tag_counts_ever"]:
             print("             tags seen across all runs: %s"
                   % history["tag_counts_ever"])
