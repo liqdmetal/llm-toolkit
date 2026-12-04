@@ -44,12 +44,75 @@ MODEL = os.environ.get("SHAPE_MODEL", "defiant9b-abliterated:256k")
 #: "nobody configured this" and "someone configured it to exactly the default".
 _OLLAMA_DEFAULT = OLLAMA
 _MODEL_DEFAULT = MODEL
+
+
+def _read_number(env_var, default, cast, label):
+    """Read a numeric operator setting, naming it when it cannot be read.
+
+    MEASURED 2026-12-04 at blob 0f656e0d: these two lines used to be bare
+    `int(...)` / `float(...)` calls at import time, while their sibling
+    `SHAPE_LADDER` two hundred lines down refuses every malformed value with a
+    message naming the variable, what was expected, and why the built-in was
+    not substituted silently. The asymmetry was the defect:
+
+        SHAPE_TIMEOUT=180s        -> ValueError: invalid literal for int()
+        SHAPE_TIMEOUT=            -> ValueError: invalid literal for int()
+        SHAPE_PROBE_TIMEOUT=fast  -> ValueError: could not convert to float
+
+    Three things wrong with that, in order of how much they cost:
+
+    1. It happens at IMPORT. `shape` is imported by `fleet_probe` and
+       `nous_ab`, so one typo in a timeout makes the shaper, the fleet probe
+       and the A/B harness all unimportable -- including every test that
+       imports them. A numeric setting may not take down a module.
+    2. The traceback names `int()` and a line number, never the variable or a
+       legal range, so the operator is told a Python builtin failed rather
+       than which of their settings is wrong.
+    3. It dies BEFORE the CLI's own degrade path. ROUTING.md rule 1 is that a
+       call which exits 1 uses its original prompt; a traceback is not that
+       statement, and an operator cannot tell an unread config from a down box.
+
+    So a malformed value is NAMED and the default stands for it, and the caller
+    decides whether that is fatal -- the CLI treats it as an input error (exit
+    2, the code it already uses for a bad argument), while an importing module
+    keeps working. The problem is recorded rather than warned into a stderr
+    nobody reads, because "I typed 600s" and "I typed 600" must not behave
+    alike with the same silence.
+    """
+    raw = os.environ.get(env_var)
+    if raw is None:
+        return default, None
+    text = raw.strip()
+    if not text:
+        return default, (
+            f"{env_var} is set but empty, so {label} fell back to the default "
+            f"{default!r} -- unset it to use the default, or state a number")
+    try:
+        value = cast(text)
+    except (TypeError, ValueError):
+        return default, (
+            f"{env_var}={raw!r} is not a number, so {label} fell back to the "
+            f"default {default!r} -- state a bare number (no unit suffix) or "
+            f"unset it")
+    if value <= 0:
+        return default, (
+            f"{env_var}={raw!r} must be greater than zero, so {label} fell "
+            f"back to the default {default!r}")
+    return value, None
+
+
 # Generation timeout only. It is generous because the shaper may emit a long
 # thinking preamble before the rewritten prompt.
-TIMEOUT = int(os.environ.get("SHAPE_TIMEOUT", "180"))
+TIMEOUT, TIMEOUT_PROBLEM = _read_number("SHAPE_TIMEOUT", 180, int,
+                                       "the generation timeout")
 # Reachability probe. Deliberately small: this answers "is the box there at
 # all", which must not cost anywhere near a generation timeout.
-PROBE_TIMEOUT = float(os.environ.get("SHAPE_PROBE_TIMEOUT", "2.0"))
+PROBE_TIMEOUT, PROBE_TIMEOUT_PROBLEM = _read_number(
+    "SHAPE_PROBE_TIMEOUT", 2.0, float, "the reachability probe timeout")
+
+#: Both problems in declaration order, for a caller that reports them at once.
+CONFIG_PROBLEMS = tuple(p for p in (TIMEOUT_PROBLEM, PROBE_TIMEOUT_PROBLEM)
+                        if p)
 
 
 class ShaperUnavailable(RuntimeError):
@@ -1324,6 +1387,17 @@ def _parse_cli(argv):
 
 
 if __name__ == "__main__":
+    # A malformed numeric setting is an INPUT ERROR, and it is named before any
+    # work starts. ROUTING.md rule 1 says exit 1 means "use your original
+    # prompt"; a bad config is the caller's mistake, not a down box, so it takes
+    # the same exit 2 this CLI already uses for a bad argument. MEASURED: this
+    # used to be a bare ValueError traceback at import, which is neither.
+    if CONFIG_PROBLEMS:
+        for _problem in CONFIG_PROBLEMS:
+            print(f"SHAPE_CONFIG: {_problem}", file=sys.stderr)
+        print("usage: shape.py [--system-file FILE] [--model NAME] "
+              "[--ollama URL] [--usage] <task>", file=sys.stderr)
+        sys.exit(2)
     task, _system_path, _model, _ollama, _want_usage, _err = _parse_cli(sys.argv)
     if _err is not None:
         print("usage: shape.py [--system-file FILE] [--model NAME] "
