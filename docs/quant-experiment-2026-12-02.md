@@ -82,3 +82,72 @@ not on disk. Until that source exists, the incumbent kernel wins.
 Artifacts kept: `/home/models/q27b-bf16` (54.66 GB, bf16 source),
 `/home/models/q27b-gptq` (18 GB, GPTQ), `/home/gguf2hf/` (converters, gate,
 quantiser, `ppl-{base,gptq}.jsonl.gz`).
+
+---
+
+# Follow-up 2026-12-03: AutoRound on the rebuilt bf16 - adopted
+
+The GPTQ result above is a kernel result, not a quantiser result. GPTQ writes a
+marlin/GPTQ layout; the incumbent and the GGUF plugin both ride the tuned
+pack-quantised W4A16 kernel. AutoRound (`--format auto_round`) writes **that**
+layout, so it is the one calibrated quantiser that can inherit the fast kernel.
+That distinction is the whole finding: rebuilding with AutoRound took the same
+rebuilt bf16 from 50.8 tok/s (served as GGUF) to 85.7 tok/s.
+
+## Measured, same card, same flags, same harness (corpus-v1, 14,856 positions)
+
+| arm | PPL | c1 | c8 | c16 | c32 |
+|---|---|---|---|---|---|
+| incumbent `q27b-int4` (stock Qwen, not DavidAU) | **5.0382** | **95.3** | **682** | **1,217** | **1,812** |
+| Ultra served as GGUF Q4_K_M | 5.0792 | 50.8 | 155 | 160 | 234 |
+| AutoRound from Q4_K_M-derived bf16 | 5.1437 | 85.7 | 621.8 | 1,120.6 | 1,705.2 |
+| **AutoRound from Q6_K-derived bf16 (adopted)** | 5.1322 | 85.7 | 621.8 | 1,121.9 | 1,706.2 |
+
+Repeat probes are bit-identical (5.1437 twice, 0.0000 apart), so the 0.0115 gap
+between the two AutoRound sources is real: **source the rebuild from the
+highest-bit GGUF on disk.** Q6_K costs one extra 80-second conversion.
+
+## What the swap actually costs
+
+AutoRound is a **+69% decode win versus serving the same model as GGUF**, and it
+is also *worse* PPL than that GGUF (5.132 vs 5.079) - the calibration does not
+recover what the pack kernel costs. Against the incumbent it loses on both axes:
+**+1.87% perplexity and -10% single-stream**.
+
+So `q27b-ultra-q6` is adopted for behaviour, not for scores. The incumbent
+`q27b-int4` remains the fastest and lowest-perplexity lane on that card and is a
+single launch away (`launch-w4a16.sh`) if the metrics matter more than the voice.
+
+## The 40B cannot live on the 3090 (closed, with reasons)
+
+The Deckard 40B is 97 layers and native 262,144 context. On a 24 GB card:
+
+| quant | weights | + KV at 131k | fits 24 GB? |
+|---|---|---|---|
+| 4-bit (AutoRound/W4A16) | ~22 GB | 24.6 GB+ | no - no room for KV |
+| GGUF IQ3_M | 18.3 GB | 20.9 GB | yes, only as GGUF |
+
+Only the 3-bit GGUF fits, and vLLM's `qwen3_5` GGUF path cannot run there: the
+box's native `_C_gguf.abi3.so` has no `qwen3_5` adapter, and the adapter version
+shipped from the 5090 is an sm_120-only binary that poisons the CUDA context on
+sm_86 (it surfaces as `no kernel image is available` on ops that launch nothing,
+such as `torch.empty_like`). Six attempts - newer plugin, then adapter, then a
+hybrid 27.8 MB native `.so` with the newer Python, plus a flashinfer norm shim -
+each failed for an architecture reason. The box has no nvcc and the serving
+account is unprivileged, so a rebuild is not available.
+
+The 40B's home is therefore the 5090, as a swap-in. Note `/home/models/q40b-hf`
+(75 GB) already exists there, so an AutoRound of it would give a 4-bit 40B that
+fits the 5090 at 131k.
+
+## Lorca wiring after the swap
+
+| provider | endpoint | model id | window |
+|---|---|---|---|
+| `custom:q38` | 192.168.1.232:8081 | `q27b-ultra-q6` | 262,144 |
+| `custom:qwen3090` | 127.0.0.1:18082 (tunnel) | `q27b-fast` | 262,144 |
+
+Both bots pinned explicitly; a `None` pin silently follows the provider default,
+so the pin is the thing that actually routes. Verified by generation through the
+provider config, not by the server answering on the box.
+
