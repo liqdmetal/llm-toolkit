@@ -142,6 +142,35 @@ class ShaperUnavailable(RuntimeError):
 # Error` where the contract calls for `SHAPE_SKIP: ...`.
 _LOAD_FAILURE_MARKERS = (
     "out of memory",
+    # A HYPHENATED SPELLING OF THE SAME CAUSE, and the marker list was
+    # spacing-exact. MEASURED 2026-12-16 on DESKTOP-V52NF2O by driving
+    # `_is_model_load_failure` over four bodies that all name a card that is
+    # full:
+    #
+    #   {"error":"...out-of-memory during startup: cudaMemGetInfo failed
+    #             (out of memory)"}            -> True   (inner match only)
+    #   {"error":"llama-server reported out-of-memory during startup"}
+    #                                             -> False  WRONG
+    #   {"error":"...out-of-memory: cudaMalloc failed to allocate ..."}
+    #                                             -> True   (inner match)
+    #   {"error":"llama-server was killed by the OOM killer"}
+    #                                             -> False  WRONG
+    #
+    # Rows 1 and 3 were right BY ACCIDENT, through a later clause in the
+    # same string; rows 2 and 4 -- the daemon stating the cause in its own
+    # headline and nothing else -- were classified as unrelated 500s. So
+    # the live body is handled and the same cause abbreviated is not, which
+    # is the accident-dependency this module keeps removing.
+    #
+    # CONSEQUENCE, from the handler in shape_with_usage: a false here does
+    # `raise`, re-raising the HTTPError. ROUTING.md rule 1 tells every
+    # caller to catch ONLY ShaperUnavailable, so a listed-but-unloadable
+    # rung hard-blocks the work that shaping exists to make cheaper instead
+    # of skipping to the raw prompt. That is the exact contract the
+    # docstring below states and this list did not deliver.
+    "out of memory",
+    "out-of-memory",
+    "oom killer",
     "failed to allocate",
     "llama-server process has terminated",
     "failed to load model",
@@ -177,7 +206,13 @@ def _load_failure_cause(body: str) -> str:
     symptom rather than the cause.
     """
     low = body.lower()
-    if ("out of memory" in low or "failed to allocate" in low
+    # Same spelling trap as the marker list above, and it has to move with
+    # it: a body that now CLASSIFIES as a load failure but matches none of
+    # these clauses returns "the backend stated no cause", which is a
+    # sentence about a silent daemon printed over a daemon that named its
+    # cause.
+    if ("out of memory" in low or "out-of-memory" in low
+            or "oom killer" in low or "failed to allocate" in low
             or "cudamalloc failed" in low):
         return "the backend reported out of memory"
     if "corrupted" in low or "not within the file bounds" in low:
