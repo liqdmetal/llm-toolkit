@@ -228,6 +228,24 @@ def sample_once(metrics_url: str, timeout: float) -> tuple[dict[str, float] | No
     return values, None
 
 
+def _declared_offline(url):
+    """The owner's reason this host is deliberately down, or None.
+
+    Imported lazily and by path, the same way `fleet_probe.not_lane_reason`
+    does it, so this instrument cannot fail to report a fleet fact because a
+    sibling module is mid-edit. An import failure returns None, which reads as
+    "no declared stop" -- the safe direction, because the caller then reports
+    only the connection cause it actually measured.
+    """
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import shape as _shape
+    except Exception:                                        # noqa: BLE001
+        return None
+    getter = getattr(_shape, "declared_offline_reason", None)
+    return getter(url) if getter else None
+
+
 def summarize(records: list[dict]) -> dict:
     """What a reader needs from a history: restarts, preemptions, and coverage."""
     reachable = [r for r in records if r.get("status") == "sampled"]
@@ -468,6 +486,23 @@ def main(argv: list[str] | None = None) -> int:
         print("  UNMEASURED: %d sample(s) attempted and NONE read the endpoint, "
               "so the counters above were never observed -- this is not a clean "
               "window" % result["samples"])
+    # A DECLARED STOP IS NOT AN OUTAGE. MEASURED 2026-12-13 on DESKTOP-V52NF2O:
+    # with :8000 stopped by the owner's own words, this instrument printed
+    #
+    #     sampled 0, unreachable 2, counter_resets UNMEASURED over 4s
+    #     2.0s UNREACHABLE (connection_refused)
+    #
+    # -- the identical reading a crashed daemon gives. The remedies are
+    # opposite: one says start nothing, the other says restart the server.
+    offline = _declared_offline(args.metrics_url)
+    result["declared_offline"] = offline
+    if offline and not result["sampled"]:
+        print("  DECLARED OFFLINE (not a fault, do not restart): %s" % offline)
+    elif offline:
+        # Both facts at once: the host is excluded AND it answered.
+        print("  [!] this endpoint is DECLARED OFFLINE yet %d sample(s) read "
+              "it -- it was started against the exclusion: %s"
+              % (result["sampled"], offline))
     with open(args.out, "a", encoding="utf-8") as handle:
         handle.write(json.dumps({"summary": result}) + "\n")
     # A LIVE RUN THAT SAMPLED NOTHING IS NOT A SUCCESSFUL RUN.

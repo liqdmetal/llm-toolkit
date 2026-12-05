@@ -748,6 +748,63 @@ SHAPE_NOT_LANES = {
 }
 
 
+def declared_offline_reason(url):
+    """The owner's reason this host is deliberately down, or None.
+
+    THE ONE THING AN INSTRUMENT MUST NOT GET WRONG. A stopped-on-purpose
+    endpoint and a crashed daemon produce the identical connection failure from
+    outside, so every probe that dials a host in `SHAPE_NOT_LANES` publishes a
+    fault where the truth is an owner instruction. MEASURED 2026-12-13 on
+    DESKTOP-V52NF2O: with the 5080 stopped by the owner's own words, the hour's
+    three instruments reported
+
+        vllm_canary      : 0 measured / 12 unmeasured / tagged 0
+                           every row `unreachable (connection_refused)`
+        vllm_metrics_... : sampled 0, unreachable 2
+                           `UNREACHABLE (connection_refused)`
+
+    and not one line said the endpoint was DOWN ON PURPOSE. `fleet_probe`
+    already reads this table through its own `not_lane_reason()`; the
+    instruments that run unattended every hour did not, so the hourly report
+    carried the owner's instruction as an outage.
+
+    READS THE TABLE, NEVER COPIES IT, for the reason `fleet_probe` states: a
+    second copy drifts and the two surfaces then disagree about which hosts are
+    out of service. If the owner removes the entry, every caller stops naming a
+    stop without anyone editing a second file.
+
+    Returns None both when the host is NOT declared offline and when this module
+    could not be consulted -- a caller cannot tell those apart from this return
+    value alone, so callers that need the distinction must test `SHAPE_NOT_LANES`
+    themselves. Kept simple on purpose: this is a lookup, not a verdict.
+    """
+    key = _origin(url)
+    if not key:
+        return None
+    for host, reason in SHAPE_NOT_LANES.items():
+        if _origin(host) == key:
+            return str(reason)
+    return None
+
+
+def _origin(url):
+    """scheme://host:port for a URL, ignoring any path.
+
+    THE TABLE IS KEYED BY ORIGIN, and not every instrument dials an origin.
+    `vllm_metrics_history` defaults to `http://127.0.0.1:8000/metrics`, so a
+    literal string compare against the table's `http://127.0.0.1:8000` missed
+    and the instrument still printed the bare `connection_refused`. MEASURED
+    2026-12-13: the canary (which dials an origin) named the declared stop on
+    its first run; the metrics instrument (which dials `/metrics`) did not, and
+    the run's own output proved it -- `sampled 0, unreachable 2` with no
+    DECLARED line. A path is a route on a host, not a different host.
+    """
+    parts = urllib.parse.urlsplit((url or "").strip())
+    if not parts.scheme or not parts.netloc:
+        return ""
+    return "%s://%s" % (parts.scheme.lower(), parts.netloc.lower())
+
+
 def resolve_lane(model: str | None = None, ollama: str | None = None,
                  timeout: float = PROBE_TIMEOUT, prober=None,
                  ladder=None, loaded_prober=None) -> tuple[str, str]:

@@ -301,6 +301,24 @@ def _post(url: str, payload: dict, timeout: float) -> dict:
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _declared_offline(url):
+    """The owner's reason this host is deliberately down, or None.
+
+    Imported lazily and by path, the same way `fleet_probe.not_lane_reason`
+    does it, so this instrument cannot fail to report a fleet fact because a
+    sibling module is mid-edit. An import failure returns None -- which reads
+    as "no declared stop", the safe direction here: a caller then reports the
+    plain connection cause it actually measured.
+    """
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import shape as _shape
+    except Exception:                                        # noqa: BLE001
+        return None
+    getter = getattr(_shape, "declared_offline_reason", None)
+    return getter(url) if getter else None
+
+
 def run_one(base_url: str, model: str, prompt: str, params: dict,
             system: str | None, timeout: float) -> dict:
     """One turn, recorded whole: the input, the params, the output, the why.
@@ -877,6 +895,28 @@ def main(argv: list[str] | None = None) -> int:
     print("  tagged     %d  rate=%s (over %d scorable of %d measured)"
           % (result["tagged"], result["garble_rate"],
              result["scored"], result["measured"]))
+    # A DECLARED STOP IS NOT AN OUTAGE, and until this line existed the hourly
+    # report could not tell them apart. MEASURED 2026-12-13 on DESKTOP-V52NF2O:
+    # with :8000 stopped by the owner's own instruction ("clear off the 5080 for
+    # testing and don't let vllm auto come back"), this run printed
+    #
+    #     measured 0 / unmeasured 12 / tagged 0
+    #     every row `unreachable (connection_refused)`
+    #
+    # and nothing said the endpoint was down ON PURPOSE. `connection_refused`
+    # is the identical fact a crashed daemon produces, and the two remedies are
+    # opposite: one says restart nothing, the other says start it.
+    offline = _declared_offline(args.base_url)
+    result["declared_offline"] = offline
+    if offline and not result["measured"]:
+        print("  DECLARED OFFLINE (not a fault, do not restart): %s" % offline)
+    elif offline:
+        # The host is in the exclusion table AND it answered. Both facts are
+        # true and the reader needs both: it means somebody started a service
+        # the owner had taken out of scope.
+        print("  [!] this endpoint is DECLARED OFFLINE yet %d turn(s) answered "
+              "-- it was started against the exclusion: %s"
+              % (result["measured"], offline))
     if result["budget_exhausted"]:
         # NAMED, NOT COUNTED OUT QUIETLY. A run where a third of the turns were
         # cut off before they said anything is not a clean run, and an operator
