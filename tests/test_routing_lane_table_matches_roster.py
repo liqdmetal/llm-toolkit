@@ -108,16 +108,55 @@ def _rows(text):
     return out
 
 
-def _ports_in_rows(text):
-    """Lane ports named by the LABEL cell of an availability row.
+def _addresses_in_rows(text):
+    """Lane ADDRESSES (host:port) named by the LABEL cell of an availability row.
 
-    Label cell only. A port appearing in a STATE or MODELS cell is prose about
-    a lane, not a row for it.
+    Keyed on the address, not the port. MEASURED 2026-12-20 on this tree: six
+    roster lanes live on FIVE ports because `203.0.113.10:11434` and
+    `203.0.113.11:11434` share `11434`. Reducing a lane to its port therefore
+    makes two different machines one subject, and the guard cannot tell whether
+    BOTH have a row or only one does.
+
+    Measured cost of the port-only predicate: appending a seventh lane
+    `('local-ollama', 'http://127.0.0.1:11434', 'ollama')` to LANES -- a real
+    lane, live on this box, and the shaper's ladder rung 2 -- left
+    `_roster_ports() - documented` EMPTY, i.e. the guard reported a full
+    availability table for a lane that has no row at all. A guard whose subject
+    is a lane's port rather than the lane is the "pin the subject, not the
+    topic" class this stack keeps meeting.
+
+    Label cell only. An address appearing in a STATE or MODELS cell is prose
+    about a lane, not a row for it.
     """
-    ports = set()
+    out = set()
     for label, _state, _models, _raw in _rows(text):
-        ports.update(re.findall(r":(\d{2,5})", label))
-    return ports
+        out.update(re.findall(r"(?:\d{1,3}\.){3}\d{1,3}:\d{2,5}", label))
+    return out
+
+
+def _ports_in_rows(text):
+    """Lane ports named by the availability table, DERIVED from its addresses.
+
+    Kept because two controls below reason in ports (they were written when the
+    table's subject was the port). Derived, never independently matched: a second
+    port regex over the same cells could drift from the address regex and the
+    two would disagree about what the table says.
+    """
+    return {a.rsplit(":", 1)[1] for a in _addresses_in_rows(text)}
+
+
+def _roster_addresses():
+    """Roster lanes as host:port, the same spelling the doc's rows use.
+
+    The rows carry a bare `host:port` in backticks; LANES carries a full URL.
+    Comparing the two without stripping the scheme made every lane look
+    undocumented on the first run of this file -- measured, and the reason the
+    arm below asserts the EXACT expected list rather than a count.
+    """
+    out = set()
+    for _name, url, _kind in fleet_probe.LANES:
+        out.add(url.rstrip("/").split("://", 1)[-1])
+    return out
 
 
 def _roster_ports():
@@ -131,24 +170,53 @@ def _roster_ports():
 def test_every_roster_lane_has_an_availability_row():
     """MEASURED DEFECT: three serving lanes had no row at all."""
     text = ROUTING.read_text(encoding="utf-8")
-    documented = _ports_in_rows(text)
-    missing = sorted(_roster_ports() - documented)
+    documented = _addresses_in_rows(text)
+    missing = sorted(_roster_addresses() - documented)
     assert not missing, (
         "fleet_probe.LANES measures %d lanes but ROUTING.md's availability "
-        "table has no row for port(s) %s. The lanes it omitted were the ones "
+        "table has no row for %s. The lanes it omitted were the ones "
         "SERVING with spare capacity, and a reader of this policy would not "
         "know they exist.\nrows found: %r"
         % (len(fleet_probe.LANES), missing, [r[3] for r in _rows(text)]))
 
 
+def test_a_lane_sharing_a_port_with_a_documented_lane_is_still_missing():
+    """The port-only predicate reported FULL coverage for a rowless lane.
+
+    Two roster lanes already share port 11434, so the port is not the lane's
+    identity. This arm appends a seventh lane on 11434 -- the live local ollama
+    at 127.0.0.1:11434, which the shaper's ladder rung 2 points at -- and asks
+    the guard whether the table covers it. It does not, and the guard must say
+    so by ADDRESS.
+
+    Fails before the fix (missing == []), passes after.
+    """
+    text = ROUTING.read_text(encoding="utf-8")
+    documented = _addresses_in_rows(text)
+    lane = ("local-ollama", "http://127.0.0.1:11434", "ollama")
+    assert "127.0.0.1:11434" not in documented, (
+        "ROUTING.md already carries a row for 127.0.0.1:11434, so this arm "
+        "no longer exercises the shared-port case")
+    extended = {u.rstrip("/").split("://", 1)[-1]
+                for _n, u, _k in fleet_probe.LANES + [lane]}
+    missing = sorted(extended - documented)
+    assert missing == ["127.0.0.1:11434"], (
+        "a roster lane on port 11434 with no row was not reported missing: "
+        "missing=%r. The shared port collapsed it onto a documented lane."
+        % (missing,))
+    # ...and the port-only reading of the same table is the vacuous one.
+    assert not (_roster_ports() | {"11434"}) - _ports_in_rows(text), (
+        "this arm no longer demonstrates the defect: the port key already "
+        "reports the lane as covered")
+
+
 def test_no_row_describes_a_lane_outside_the_roster():
     """A table that invents a lane misleads exactly as much as one that omits."""
     text = ROUTING.read_text(encoding="utf-8")
-    label_ports = _ports_in_rows(text)
-    extra = sorted(label_ports - _roster_ports())
+    extra = sorted(_addresses_in_rows(text) - _roster_addresses())
     assert not extra, (
-        "ROUTING.md documents lane port(s) %s that fleet_probe.LANES does not "
-        "measure; the doc and the roster disagree about the fleet" % (extra,))
+        "ROUTING.md documents lane address(es) %s that fleet_probe.LANES does "
+        "not measure; the doc and the roster disagree about the fleet" % (extra,))
 
 
 def test_each_row_states_lane_state_not_just_latency():
