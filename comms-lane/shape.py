@@ -511,7 +511,19 @@ def _ladder_advice():
         "mean, take ITS host and one of ITS listed models back into %s. A "
         "resolved pair is still not a promise it can LOAD -- a listed model "
         "whose card is held by another server answers HTTP 500 out of "
-        "memory, which shape_with_usage names instead of blocking on."
+        "memory, which shape_with_usage names instead of blocking on. AND A RESOLVED PAIR STILL HAS TO SPEAK "
+        "OLLAMA'S /api/tags: this ladder asks every rung that ONE question, so "
+        "a lane that answers /health 200 and /v1/models 200 but /api/tags 404 "
+        "is a REAL, SERVING lane this module cannot shape on. MEASURED "
+        "2026-12-16 on this box: with the 5080 stopped by its owner and the "
+        "3090's ollama daemon listing-but-OOM, BOTH remaining serving local "
+        "lanes were exactly that shape (llama.cpp on loopback 8090 and 18082: "
+        "/health 200, /api/tags 404, four free slots each), so an operator who "
+        "followed the step above to the letter got back \"is UP but not an "
+        "ollama\" and no shaping at all -- the advice sent them to find a pair "
+        "it had no way to accept. Shaping needs an OLLAMA-SHAPED host; a "
+        "llama.cpp or OpenAI-API lane is capacity to call directly, not a "
+        "rung."
         % (SHAPE_LADDER_ENV, SHAPE_LADDER_ENV))
 
 
