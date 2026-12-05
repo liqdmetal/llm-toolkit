@@ -1,0 +1,86 @@
+{
+  "method": "gguf-mtp1",
+  "prompt": "# Python 3.11, standard library only.\n# Finish the implementation below. Parse quoted CSV records with escaped double quotes,\n# commas and embedded newlines. Return the rows as a list of lists. Raise ValueError for\n# unterminated quoted strings and for unexpected text after a closing quote. Preserve\n# trailing empty fields. Include four short assert-based examples after the function.\ndef parse_csv_records(text: str) -> list[list[str]]:\n    \"\"\"Parse CSV text one character at a time.\"\"\"\n",
+  "route": "/completion",
+  "max_tokens": 320,
+  "temperature": 0,
+  "seed": 1234,
+  "ignore_eos": false,
+  "cache_prompt": true,
+  "id_slot": 0,
+  "warmup_cap": 8,
+  "warmup": {
+    "ttft_s": 0.1197246820665896,
+    "wall_s": 0.19586870400235057,
+    "text": "    rows: list[list[str]] =",
+    "stop_type": "limit",
+    "tokens_predicted": 8,
+    "tokens_evaluated": 108,
+    "tokens_cached": 115,
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 108,
+      "prompt_ms": 102.565,
+      "prompt_per_token_ms": 0.9496759259259259,
+      "prompt_per_second": 1052.9907863306198,
+      "predicted_n": 8,
+      "predicted_ms": 76.019,
+      "predicted_per_token_ms": 10.859857142857143,
+      "predicted_per_second": 92.08224259724541,
+      "draft_n": 3,
+      "draft_n_accepted": 3
+    },
+    "truncated": false,
+    "stopped_limit": null
+  },
+  "runs": [
+    {
+      "ttft_s": 0.04692464089021087,
+      "wall_s": 2.9081059540621936,
+      "text": "    rows: list[list[str]] = []\n    row: list[str] = []\n    field: list[str] = []\n    in_quotes = False\n    i = 0\n    n = len(text)\n\n    def end_field() -> None:\n        row.append(\"\".join(field))\n        field.clear()\n\n    def end_row() -> None:\n        end_field()\n        rows.append(row)\n        row.clear()\n\n    while i < n:\n        ch = text[i]\n        if in_quotes:\n            if ch == '\"':\n                if i + 1 < n and text[i + 1] == '\"':\n                    field.append('\"')\n                    i += 2\n                    continue\n                in_quotes = False\n                i += 1\n                if i < n and text[i] not in (\",\", \"\\n\", \"\\r\"):\n                    raise ValueError(\"unexpected text after closing quote\")\n                continue\n            field.append(ch)\n            i += 1\n        else:\n            if ch == '\"':\n                if field:\n                    raise ValueError(\"unexpected text before opening quote\")\n                in_quotes = True\n                i += 1\n            elif ch == \",\":\n                end_field()\n                i += 1\n            elif ch == \"\\r\":\n                if i + 1 < n and text[i + 1] == \"\\n\":\n                    i += 1\n                end_row()\n                i += 1\n            elif ch",
+      "stop_type": "limit",
+      "tokens_predicted": 320,
+      "tokens_evaluated": 108,
+      "tokens_cached": 427,
+      "timings": {
+        "cache_n": 104,
+        "prompt_n": 4,
+        "prompt_ms": 46.102,
+        "prompt_per_token_ms": 11.5255,
+        "prompt_per_second": 86.76413170795193,
+        "predicted_n": 320,
+        "predicted_ms": 2860.885,
+        "predicted_per_token_ms": 8.968291536050158,
+        "predicted_per_second": 111.50395769141366,
+        "draft_n": 163,
+        "draft_n_accepted": 156
+      },
+      "truncated": false,
+      "stopped_limit": null
+    },
+    {
+      "ttft_s": 0.07017697440460324,
+      "wall_s": 2.9257409921847284,
+      "text": "    rows: list[list[str]] = []\n    row: list[str] = []\n    field: list[str] = []\n    in_quotes = False\n    i = 0\n    n = len(text)\n\n    def end_field() -> None:\n        row.append(\"\".join(field))\n        field.clear()\n\n    def end_row() -> None:\n        end_field()\n        rows.append(row)\n        row.clear()\n\n    while i < n:\n        ch = text[i]\n        if in_quotes:\n            if ch == '\"':\n                if i + 1 < n and text[i + 1] == '\"':\n                    field.append('\"')\n                    i += 2\n                    continue\n                in_quotes = False\n                i += 1\n                if i < n and text[i] not in (\",\", \"\\n\", \"\\r\"):\n                    raise ValueError(\"unexpected text after closing quote\")\n                continue\n            field.append(ch)\n            i += 1\n        else:\n            if ch == '\"':\n                if field:\n                    raise ValueError(\"unexpected text before opening quote\")\n                in_quotes = True\n                i += 1\n            elif ch == \",\":\n                end_field()\n                i += 1\n            elif ch == \"\\r\":\n                if i + 1 < n and text[i + 1] == \"\\n\":\n                    i += 1\n                end_row()\n                i += 1\n            elif ch",
+      "stop_type": "limit",
+      "tokens_predicted": 320,
+      "tokens_evaluated": 108,
+      "tokens_cached": 427,
+      "timings": {
+        "cache_n": 104,
+        "prompt_n": 4,
+        "prompt_ms": 50.597,
+        "prompt_per_token_ms": 12.64925,
+        "prompt_per_second": 79.0560705180149,
+        "predicted_n": 320,
+        "predicted_ms": 2855.347,
+        "predicted_per_token_ms": 8.950931034482759,
+        "predicted_per_second": 111.72022174537805,
+        "draft_n": 163,
+        "draft_n_accepted": 156
+      },
+      "truncated": false,
+      "stopped_limit": null
+    }
+  ]
+}

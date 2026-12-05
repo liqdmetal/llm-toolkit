@@ -1,0 +1,20 @@
+{
+  "numbered_copy": {
+    "prompt": "Copy every numbered line between the markers, preserving the order, spelling and line breaks. Return only those lines.\nBEGIN\n01 | opal\n02 | cedar\n03 | mint\n04 | amber\n05 | cedar\n06 | opal\n07 | mint\n08 | amber\n09 | opal\n10 | amber\n11 | mint\n12 | cedar\n13 | elm\n14 | opal\n15 | cedar\n16 | elm\nEND",
+    "max_tokens": 256,
+    "answer": "01 | opal\n02 | cedar\n03 | mint\n04 | amber\n05 | cedar\n06 | opal\n07 | mint\n08 | amber\n09 | opal\n10 | amber\n11 | mint\n12 | cedar\n13 | elm\n14 | opal\n15 | cedar\n16 | elm"
+  },
+  "code": {
+    "prompt": "Write a small Python function named clamp_0_100(value) that clamps a number to the inclusive interval 0 to 100. Include a short docstring. Return only the function, without Markdown.",
+    "max_tokens": 128
+  },
+  "prose": {
+    "prompt": "Write a two-sentence handoff note for the next shift. The warehouse received 18 cartons on Monday, two labels were damaged, and the affected cartons are on shelf B4 for inspection. Use plain language.",
+    "max_tokens": 128
+  },
+  "repeated_copy": {
+    "prompt": "Copy the text between the lines exactly. Return only the text.\n---\namber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar\n---",
+    "max_tokens": 256,
+    "answer": "amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar"
+  }
+}

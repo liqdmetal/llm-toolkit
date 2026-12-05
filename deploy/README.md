@@ -1,5 +1,10 @@
 # Serving a hybrid GGUF with vLLM
 
+For the 5090's 27B model, see [measured speculative-decoding profiles and build instructions](5090-speculation.md).
+For Qwen4-35B-A3B on the same card — two GGUF profiles, a 262k window, and the
+measured decode rates — see [5090-qwen4-heretic.md](5090-qwen4-heretic.md)
+(`qwen4-serve.sh` / `restore-vllm-5090.sh` toggle the card between them).
+
 Four failures cost hours on a two-card lab. Each one looks like a different bug and
 three of them are the same shape: the server cannot see something it needs and says
 so in a place far from the cause.

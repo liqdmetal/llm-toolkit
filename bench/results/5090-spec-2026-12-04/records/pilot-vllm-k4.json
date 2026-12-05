@@ -1,0 +1,651 @@
+{
+  "sources": {
+    "suffix.jsonl": "a0176235183c9079aced33d0c19a65f3ea2014ce4da542992ffb0719454d6785",
+    "suffix-control.json": "b76497d5eab1f39e244c00147104baa103fd8a4c3ad3321ae4fe747d1a3618f9"
+  },
+  "started_utc": "2026-12-04T07:36:37.393364+00:00",
+  "arm": [
+    "suffix"
+  ],
+  "config": {
+    "version": 1,
+    "fixture_sha256": "1f302652234bff7b36a3ddec6ba37b25b0e20ff810100fa6732e983b4ced80dc",
+    "model": "q27b-ultra-q6",
+    "checkpoint_id": "ee304fec4f7dae4164540a6e0e9537a9271000fb1598fd156836d1d82af3283a",
+    "settings": {
+      "temperature": 0,
+      "seed": 1234,
+      "max_tokens": 384,
+      "stream": false,
+      "tool_choice": "auto",
+      "reasoning_effort": "medium",
+      "chat_template_kwargs": {
+        "enable_thinking": false
+      }
+    },
+    "system": "You are a concise tool assistant. Use the available tools when appropriate and follow the user's requested answer format.",
+    "blocks": 3,
+    "timeout": 90
+  },
+  "chef_c1": [
+    {
+      "rows": [
+        {
+          "case": "corrected_ticket",
+          "elapsed_s": 0.8116896240971982,
+          "http_status": 200,
+          "error": null,
+          "model": "q27b-ultra-q6",
+          "choices": [
+            {
+              "finish_reason": "tool_calls",
+              "message": {
+                "role": "assistant",
+                "content": null,
+                "function_call": null,
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "function": {
+                      "name": "lookup_ticket",
+                      "arguments": "{\"id\": \"4124\"}"
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 521,
+            "completion_tokens": 29,
+            "total_tokens": 550
+          },
+          "speculative_decoding": {
+            "num_spec_tokens": 4,
+            "num_spec_steps": 13,
+            "num_draft_tokens": 52,
+            "num_accepted_draft_tokens": 15,
+            "acceptance_histogram": [
+              6,
+              3,
+              2,
+              0,
+              2
+            ]
+          }
+        },
+        {
+          "case": "unit_conversion",
+          "elapsed_s": 0.4297857922501862,
+          "http_status": 200,
+          "error": null,
+          "model": "q27b-ultra-q6",
+          "choices": [
+            {
+              "finish_reason": "tool_calls",
+              "message": {
+                "role": "assistant",
+                "content": null,
+                "function_call": null,
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "function": {
+                      "name": "convert_units",
+                      "arguments": "{\"value\": 7, \"from_unit\": \"km\", \"to_unit\": \"mi\"}"
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 498,
+            "completion_tokens": 52,
+            "total_tokens": 550
+          },
+          "speculative_decoding": {
+            "num_spec_tokens": 4,
+            "num_spec_steps": 24,
+            "num_draft_tokens": 96,
+            "num_accepted_draft_tokens": 27,
+            "acceptance_histogram": [
+              10,
+              8,
+              2,
+              1,
+              3
+            ]
+          }
+        },
+        {
+          "case": "quoted_reminder",
+          "elapsed_s": 0.3681739950552583,
+          "http_status": 200,
+          "error": null,
+          "model": "q27b-ultra-q6",
+          "choices": [
+            {
+              "finish_reason": "tool_calls",
+              "message": {
+                "role": "assistant",
+                "content": null,
+                "function_call": null,
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "function": {
+                      "name": "set_reminder",
+                      "arguments": "{\"label\": \"submit the report\", \"minutes\": 30}"
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 497,
+            "completion_tokens": 41,
+            "total_tokens": 538
+          },
+          "speculative_decoding": {
+            "num_spec_tokens": 4,
+            "num_spec_steps": 19,
+            "num_draft_tokens": 76,
+            "num_accepted_draft_tokens": 21,
+            "acceptance_histogram": [
+              8,
+              5,
+              3,
+              2,
+              1
+            ]
+          }
+        },
+        {
+          "case": "quoted_instruction",
+          "elapsed_s": 0.3737465660087764,
+          "http_status": 200,
+          "error": null,
+          "model": "q27b-ultra-q6",
+          "choices": [
+            {
+              "finish_reason": "tool_calls",
+              "message": {
+                "role": "assistant",
+                "content": null,
+                "function_call": null,
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "function": {
+                      "name": "set_reminder",
+                      "arguments": "{\"label\": \"audit\", \"minutes\": 5}"
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 530,
+            "completion_tokens": 38,
+            "total_tokens": 568
+          },
+          "speculative_decoding": {
+            "num_spec_tokens": 4,
+            "num_spec_steps": 19,
+            "num_draft_tokens": 76,
+            "num_accepted_draft_tokens": 18,
+            "acceptance_histogram": [
+              10,
+              4,
+              2,
+              2,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "rows": [
+        {
+          "case": "quoted_instruction",
+          "elapsed_s": 0.374960761051625,
+          "http_status": 200,
+          "error": null,
+          "model": "q27b-ultra-q6",
+          "choices": [
+            {
+              "finish_reason": "tool_calls",
+              "message": {
+                "role": "assistant",
+                "content": null,
+                "function_call": null,
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "function": {
+                      "name": "set_reminder",
+                      "arguments": "{\"label\": \"audit\", \"minutes\": 5}"
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 530,
+            "completion_tokens": 38,
+            "total_tokens": 568
+          },
+          "speculative_decoding": {
+            "num_spec_tokens": 4,
+            "num_spec_steps": 19,
+            "num_draft_tokens": 76,
+            "num_accepted_draft_tokens": 18,
+            "acceptance_histogram": [
+              10,
+              4,
+              2,
+              2,
+              1
+            ]
+          }
+        },
+        {
+          "case": "quoted_reminder",
+          "elapsed_s": 0.3685362092219293,
+          "http_status": 200,
+          "error": null,
+          "model": "q27b-ultra-q6",
+          "choices": [
+            {
+              "finish_reason": "tool_calls",
+              "message": {
+                "role": "assistant",
+                "content": null,
+                "function_call": null,
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "function": {
+                      "name": "set_reminder",
+                      "arguments": "{\"label\": \"submit the report\", \"minutes\": 30}"
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 497,
+            "completion_tokens": 41,
+            "total_tokens": 538
+          },
+          "speculative_decoding": {
+            "num_spec_tokens": 4,
+            "num_spec_steps": 19,
+            "num_draft_tokens": 76,
+            "num_accepted_draft_tokens": 21,
+            "acceptance_histogram": [
+              8,
+              5,
+              3,
+              2,
+              1
+            ]
+          }
+        },
+        {
+          "case": "unit_conversion",
+          "elapsed_s": 0.42904294840991497,
+          "http_status": 200,
+          "error": null,
+          "model": "q27b-ultra-q6",
+          "choices": [
+            {
+              "finish_reason": "tool_calls",
+              "message": {
+                "role": "assistant",
+                "content": null,
+                "function_call": null,
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "function": {
+                      "name": "convert_units",
+                      "arguments": "{\"value\": 7, \"from_unit\": \"km\", \"to_unit\": \"mi\"}"
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 498,
+            "completion_tokens": 52,
+            "total_tokens": 550
+          },
+          "speculative_decoding": {
+            "num_spec_tokens": 4,
+            "num_spec_steps": 24,
+            "num_draft_tokens": 96,
+            "num_accepted_draft_tokens": 27,
+            "acceptance_histogram": [
+              10,
+              8,
+              2,
+              1,
+              3
+            ]
+          }
+        },
+        {
+          "case": "corrected_ticket",
+          "elapsed_s": 0.29878243524581194,
+          "http_status": 200,
+          "error": null,
+          "model": "q27b-ultra-q6",
+          "choices": [
+            {
+              "finish_reason": "tool_calls",
+              "message": {
+                "role": "assistant",
+                "content": null,
+                "function_call": null,
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "function": {
+                      "name": "lookup_ticket",
+                      "arguments": "{\"id\": \"4124\"}"
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 521,
+            "completion_tokens": 29,
+            "total_tokens": 550
+          },
+          "speculative_decoding": {
+            "num_spec_tokens": 4,
+            "num_spec_steps": 13,
+            "num_draft_tokens": 52,
+            "num_accepted_draft_tokens": 15,
+            "acceptance_histogram": [
+              6,
+              3,
+              2,
+              0,
+              2
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "rows": [
+        {
+          "case": "corrected_ticket",
+          "elapsed_s": 0.2993691237643361,
+          "http_status": 200,
+          "error": null,
+          "model": "q27b-ultra-q6",
+          "choices": [
+            {
+              "finish_reason": "tool_calls",
+              "message": {
+                "role": "assistant",
+                "content": null,
+                "function_call": null,
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "function": {
+                      "name": "lookup_ticket",
+                      "arguments": "{\"id\": \"4124\"}"
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 521,
+            "completion_tokens": 29,
+            "total_tokens": 550
+          },
+          "speculative_decoding": {
+            "num_spec_tokens": 4,
+            "num_spec_steps": 13,
+            "num_draft_tokens": 52,
+            "num_accepted_draft_tokens": 15,
+            "acceptance_histogram": [
+              6,
+              3,
+              2,
+              0,
+              2
+            ]
+          }
+        },
+        {
+          "case": "unit_conversion",
+          "elapsed_s": 0.4301257850602269,
+          "http_status": 200,
+          "error": null,
+          "model": "q27b-ultra-q6",
+          "choices": [
+            {
+              "finish_reason": "tool_calls",
+              "message": {
+                "role": "assistant",
+                "content": null,
+                "function_call": null,
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "function": {
+                      "name": "convert_units",
+                      "arguments": "{\"value\": 7, \"from_unit\": \"km\", \"to_unit\": \"mi\"}"
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 498,
+            "completion_tokens": 52,
+            "total_tokens": 550
+          },
+          "speculative_decoding": {
+            "num_spec_tokens": 4,
+            "num_spec_steps": 24,
+            "num_draft_tokens": 96,
+            "num_accepted_draft_tokens": 27,
+            "acceptance_histogram": [
+              10,
+              8,
+              2,
+              1,
+              3
+            ]
+          }
+        },
+        {
+          "case": "quoted_reminder",
+          "elapsed_s": 0.3689796980470419,
+          "http_status": 200,
+          "error": null,
+          "model": "q27b-ultra-q6",
+          "choices": [
+            {
+              "finish_reason": "tool_calls",
+              "message": {
+                "role": "assistant",
+                "content": null,
+                "function_call": null,
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "function": {
+                      "name": "set_reminder",
+                      "arguments": "{\"label\": \"submit the report\", \"minutes\": 30}"
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 497,
+            "completion_tokens": 41,
+            "total_tokens": 538
+          },
+          "speculative_decoding": {
+            "num_spec_tokens": 4,
+            "num_spec_steps": 19,
+            "num_draft_tokens": 76,
+            "num_accepted_draft_tokens": 21,
+            "acceptance_histogram": [
+              8,
+              5,
+              3,
+              2,
+              1
+            ]
+          }
+        },
+        {
+          "case": "quoted_instruction",
+          "elapsed_s": 0.37526584696024656,
+          "http_status": 200,
+          "error": null,
+          "model": "q27b-ultra-q6",
+          "choices": [
+            {
+              "finish_reason": "tool_calls",
+              "message": {
+                "role": "assistant",
+                "content": null,
+                "function_call": null,
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "function": {
+                      "name": "set_reminder",
+                      "arguments": "{\"label\": \"audit\", \"minutes\": 5}"
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 530,
+            "completion_tokens": 38,
+            "total_tokens": 568
+          },
+          "speculative_decoding": {
+            "num_spec_tokens": 4,
+            "num_spec_steps": 19,
+            "num_draft_tokens": 76,
+            "num_accepted_draft_tokens": 18,
+            "acceptance_histogram": [
+              10,
+              4,
+              2,
+              2,
+              1
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "chef_c4": [],
+  "repeated_copy": [
+    {
+      "case": "repeated_copy",
+      "elapsed_s": 0.5416444879956543,
+      "model": "q27b-ultra-q6",
+      "finish_reason": "stop",
+      "content": "amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar",
+      "completion_tokens": 190,
+      "speculative_decoding": {
+        "num_spec_tokens": 4,
+        "num_spec_steps": 39,
+        "num_draft_tokens": 156,
+        "num_accepted_draft_tokens": 150,
+        "acceptance_histogram": [
+          0,
+          1,
+          1,
+          1,
+          36
+        ]
+      }
+    },
+    {
+      "case": "repeated_copy",
+      "elapsed_s": 0.5491995858028531,
+      "model": "q27b-ultra-q6",
+      "finish_reason": "stop",
+      "content": "amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar",
+      "completion_tokens": 190,
+      "speculative_decoding": {
+        "num_spec_tokens": 4,
+        "num_spec_steps": 39,
+        "num_draft_tokens": 156,
+        "num_accepted_draft_tokens": 150,
+        "acceptance_histogram": [
+          0,
+          1,
+          1,
+          1,
+          36
+        ]
+      }
+    },
+    {
+      "case": "repeated_copy",
+      "elapsed_s": 0.549141688272357,
+      "model": "q27b-ultra-q6",
+      "finish_reason": "stop",
+      "content": "amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar amber cobalt maple 17 blue cedar",
+      "completion_tokens": 190,
+      "speculative_decoding": {
+        "num_spec_tokens": 4,
+        "num_spec_steps": 39,
+        "num_draft_tokens": 156,
+        "num_accepted_draft_tokens": 150,
+        "acceptance_histogram": [
+          0,
+          1,
+          1,
+          1,
+          36
+        ]
+      }
+    }
+  ],
+  "generation_c1": [],
+  "draft_counter_snapshots": {
+    "before": {
+      "spec_decode_num_drafts_total": 1,
+      "spec_decode_num_draft_tokens_total": 4,
+      "spec_decode_num_accepted_tokens_total": 0
+    },
+    "after": {
+      "spec_decode_num_drafts_total": 344,
+      "spec_decode_num_draft_tokens_total": 1376,
+      "spec_decode_num_accepted_tokens_total": 693
+    }
+  }
+}
