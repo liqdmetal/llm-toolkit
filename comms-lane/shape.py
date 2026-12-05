@@ -462,7 +462,22 @@ def _ladder_advice():
         "its rungs is routable on this box. Set %s to a JSON array of "
         "[host, model] pairs -- e.g. '[\"http://HOST:11434\",\"MODEL\"]' -- "
         "to keep fallback and warm-first ranking. (SHAPE_OLLAMA + SHAPE_MODEL "
-        "also work, as one pair with no fallback.)" % SHAPE_LADDER_ENV)
+        "also work, as one pair with no fallback.) TO FIND A PAIR AT ALL, "
+        "`python comms-lane/fleet_probe.py --json` reports each lane's "
+        "reachable host and the models it lists -- BUT A BARE RUN CANNOT "
+        "ANSWER THIS, and that is the step this advice used to omit: "
+        "fleet_probe's roster carries the same redacted placeholders this "
+        "file does (the repo is published), so every LAN box prints NOT "
+        "DIALLED with no models. MEASURED 2026-12-16 on this box: a bare "
+        "fleet_probe reported the 3090 NOT DIALLED / no models while that "
+        "card answered /api/tags 200 listing qwen3.5:27b; re-run with "
+        "FLEET_LANE_URL_3090=http://HOST:11434 and it reported the host and "
+        "that model. So: probe, set the per-lane override for the box you "
+        "mean, take ITS host and one of ITS listed models back into %s. A "
+        "resolved pair is still not a promise it can LOAD -- a listed model "
+        "whose card is held by another server answers HTTP 500 out of "
+        "memory, which shape_with_usage names instead of blocking on."
+        % (SHAPE_LADDER_ENV, SHAPE_LADDER_ENV))
 
 
 RFC5737_NETS = ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")
