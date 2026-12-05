@@ -1263,8 +1263,40 @@ def main(argv):
         if r["resident_error"]:
             print("  %-*s       residency unknown: %s"
                   % (width, r["lane"], r["resident_error"]))
-    up = sum(1 for r in rows if r["reachable"])
-    print("[%d/%d] lanes reachable" % (up, len(rows)))
+    # A HEADLINE THAT PUTS NEVER-DIALLED LANES IN ITS DENOMINATOR READS AS A
+    # DEAD FLEET. `up/len(rows)` counted a placeholder row as a lane that was
+    # measured and did not answer, because `reachable` is False for both.
+    #
+    # MEASURED 2026-12-20 on DESKTOP-V52NF2O, one live run over the real roster:
+    #
+    #   [3/6] lanes reachable
+    #   [3] lane(s) NOT MEASURED -- configured address is a placeholder ...
+    #       5090, q38, 3090
+    #
+    # Three lanes were dialled and all three answered. The headline said three
+    # of SIX, and the three it counted against the fleet were addresses no real
+    # machine owns -- the same report's section [3] says in words that they were
+    # never dialled. So the number an operator reads first reports a half-dead
+    # fleet whose missing half does not exist, which is the expensive direction
+    # here: it invites treating live local capacity as unavailable and falling
+    # through to a billed lane.
+    #
+    # Same class this file already fixes one layer down -- a placeholder address
+    # is not a dead host, exactly as "never probed" is not "probed and found
+    # empty". The denominator now counts the lanes that were actually dialled,
+    # and the never-dialled remainder is stated beside it rather than counted as
+    # failure. A roster with no placeholder keeps the exact old sentence, so
+    # every existing pin's `[N/N] lanes reachable` still means what it meant.
+    _never_dialled = [r for r in rows
+                      if r.get("unreachable_cause") == "placeholder_address"]
+    _measured = [r for r in rows if r not in _never_dialled]
+    up = sum(1 for r in _measured if r["reachable"])
+    if _never_dialled:
+        print("[%d/%d] lanes reachable (%d never dialled: %s)"
+              % (up, len(_measured), len(_never_dialled),
+                 ", ".join(r["lane"] for r in _never_dialled)))
+    else:
+        print("[%d/%d] lanes reachable" % (up, len(rows)))
     # AN EXCLUSION NOBODY PRINTS IS INDISTINGUISHABLE FROM ONE NOBODY RECORDED.
     # `not_lane_reason()` takes a roster row's own base_url, so a table entry
     # matching no row is read by no code path: stored and never consulted.
