@@ -972,6 +972,40 @@ def _pair_verdict(rows, host, model):
     row = next((r for r in rows
                 if (r.get("url") or "").rstrip("/") == key), None)
     if row is None:
+        # THREE causes land on `row is None`, and they have opposite remedies.
+        #
+        # MEASURED 2026-12-20 on DESKTOP-V52NF2O. shape.py's SHAPE_LADDER rung 2
+        # is (http://127.0.0.1:11434, qwen2.5:0.5b). That address is THIS box's
+        # own ollama -- `netstat -ano` -> pid 53680 `ollama.exe`, and its
+        # /api/tags answered with TWO models:
+        #
+        #     127.0.0.1:11434 -> ['qwen2.5:0.5b', 'qwen2.5:7b']
+        #     192.168.1.124:11434 (the 3090) -> ['nomic-embed-text:latest',
+        #                                         'qwen3.5:27b']
+        #
+        # Different machines, different model sets, and rung 2's model is
+        # PRESENT. So "whether it carries 'qwen2.5:0.5b' was NOT established" was
+        # wrong in a way that matters: it is establishable, by one dial. The
+        # report folded that into the same sentence as a documentation address,
+        # which no dial can ever settle -- so an operator reading "not
+        # established" could not tell "the token lever is inert and the reason
+        # is the roster" from "this address is a placeholder and the reason is
+        # the ladder".
+        #
+        # It is still None, not True and not False: the roster genuinely has no
+        # row, so no lane measured it, and guessing from a daemon I happened to
+        # dial by hand would put an unmeasured fact into a measured report.
+        if _is_loopback_self(key):
+            return (None,
+                    "shaping host %s is THIS machine's own loopback, so its "
+                    "model set IS establishable by one dial -- but no roster "
+                    "row names it, so no lane measured it and whether it "
+                    "carries %r was NOT established. This is not a placeholder "
+                    "address and not an unreachable host: the roster does not "
+                    "dial loopback, because a daemon on this box loads onto "
+                    "the card the owner has reserved. Add a LANES row only "
+                    "with the owner's word that the card is free"
+                    % (key, model), None, None)
         return (None,
                 "%s is not one of the probed lanes, so whether it carries %r "
                 "was NOT established" % (key, model), None, None)
@@ -1001,6 +1035,33 @@ def _pair_verdict(rows, host, model):
 
 
 
+
+
+def _is_loopback_self(url):
+    """True when `url`'s host is THIS machine's own loopback address.
+
+    A loopback address is a real machine -- the one running the probe -- so a
+    model question against it CAN be answered. That is the opposite of a
+    documentation address, and the two must not share a sentence.
+
+    TUNNEL HOSTS ARE EXCLUDED ON PURPOSE. `TUNNEL_HOSTS` maps
+    `127.0.0.1:18082` and `127.0.0.1:8090` to a FAR end: those answer on
+    loopback but measure the 3090. Claiming "THIS machine" for them would be
+    the same false-locality error this helper exists to prevent, one box over.
+    """
+    key = (url or "").rstrip("/")
+    if key in TUNNEL_HOSTS:
+        return False
+    try:
+        host = urlsplit(key).hostname or ""
+    except ValueError:
+        return False
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def probe(label, base_url, kind, timeout=TIMEOUT, key=None):
