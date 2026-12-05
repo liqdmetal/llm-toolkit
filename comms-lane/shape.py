@@ -1108,7 +1108,47 @@ def preflight(ollama: str | None = None, timeout: float = PROBE_TIMEOUT,
         # distinction; preflight() -- the guard a caller reaches for BEFORE
         # shaping -- was not, so the two functions disagreed about what an
         # unreachable host means.
+        # THE OWNER'S INSTRUCTION OUTRANKS A GUESS ABOUT WHY. MEASURED
+        # 2026-12-20 on DESKTOP-V52NF2O:
+        #
+        #   shape.preflight('http://127.0.0.1:8000', 2.0, 'qwen2.5:0.5b')
+        #     -> ShaperUnavailable: "127.0.0.1:8000 unreachable (TimeoutError)"
+        #
+        # while this same module's SHAPE_NOT_LANES says of that exact host:
+        # "the 5080's vLLM is STOPPED BY THE OWNER ... vLLM must not be
+        # auto-restarted, and no lane may dispatch onto it until the owner says
+        # the card is free". So the guard a caller reaches for BEFORE shaping
+        # published a fault for a stop, and an operator reading it goes hunting a
+        # crash on a card its owner deliberately cleared.
+        #
+        # This is the class `declared_offline_reason()` was added for, and the
+        # 2026-12-13 note on it records the same failure one layer down: the
+        # hourly canary and metrics sampler published
+        # `unreachable (connection_refused)` and not one line said the endpoint
+        # was down on purpose. Both of those instruments were taught to read the
+        # table. `preflight` -- reached from `resolve_lane`'s ladder walk and
+        # available to every caller directly -- was not.
+        #
+        # Checked BEFORE the placeholder branch, but NOT instead of it: a host
+        # can be both. `203.0.113.10:11434` is a redacted documentation address
+        # standing in for the 5090 AND carries an owner entry saying that card's
+        # ollama is stopped. Naming only the owner there swallowed the redaction
+        # fact and turned `test_the_second_documentation_rung_is_classified_the_
+        # same_way` red -- my own regression, measured, not hypothesised. So both
+        # causes are stated when both are true, each with its own remedy.
+        #
+        # Reads the table through the accessor, never a copy, so an entry the
+        # owner removes stops being named here without a second edit.
+        stopped = declared_offline_reason(ollama or OLLAMA)
         why = placeholder_address_reason(ollama or OLLAMA)
+        if stopped:
+            raise ShaperUnavailable(
+                f"{host}:{port} is DECLARED OFFLINE BY THE OWNER: {stopped} "
+                f"-- this is not a crash and no daemon needs starting; nothing "
+                f"was dispatched to it"
+                + (f". THAT ADDRESS IS ALSO A REDACTION: {why} -- so this "
+                   f"rung was never pointed at a routable host either"
+                   if why else "")) from e
         if why:
             raise ShaperUnavailable(
                 f"{host}:{port} is never dialled: {why} -- this address carries "
