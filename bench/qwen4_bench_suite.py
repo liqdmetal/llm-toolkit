@@ -11,6 +11,11 @@ telemetry (nvidia-smi) and the prompt traffic stay local.
 
 `--rosetta-module` points at rosetta_envelope_v2.py; when given, the rosetta test
 validates what the model emitted with the real decoder (the code decides, not the model).
+
+`--gguf` points at the served .gguf; its header gives `quant_type` and
+`bits_per_weight` in the output's `weights` block. For non-GGUF checkpoints
+(AWQ, GPTQ, ...) pass `--quant W4A16 --bpw 4.0` instead. The two can be combined:
+the flags then override what the header says.
 """
 import argparse
 import importlib.util
@@ -514,6 +519,21 @@ def t_conc_sweep(url, model, levels=(1, 2, 4, 8), out_tokens=128):
 
 
 # ---------------------------------------------------------------- main
+def weights_info(a):
+    """quant_type / bits_per_weight for the output, from --gguf and/or the flags."""
+    w = {"quant_type": None, "bits_per_weight": None}
+    if a.gguf:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from gguf_geometry import weights
+        w = weights(a.gguf)
+        w["gguf"] = a.gguf
+    if a.quant:
+        w["quant_type"] = a.quant
+    if a.bpw is not None:
+        w["bits_per_weight"] = a.bpw
+    return w
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", required=True)
@@ -521,9 +541,13 @@ def main():
     ap.add_argument("--suite", choices=("quick", "deep", "full"), default="quick")
     ap.add_argument("--rosetta-module")
     ap.add_argument("--out", default="")
+    ap.add_argument("--gguf", help="path of the served .gguf, read for quant type and bpw")
+    ap.add_argument("--quant", help="weight quant label, e.g. Q1_0_G128 or W4A16")
+    ap.add_argument("--bpw", type=float, help="bits per weight, if not read from --gguf")
     ap.add_argument("--only", default="",
                     help="comma list: decode,needle,tools,rosetta,rosetta_repair,concurrency,conc_sweep")
     a = ap.parse_args()
+    winfo = weights_info(a)  # before the run, so a bad --gguf fails fast
 
     mod = None
     if a.rosetta_module:
@@ -566,7 +590,7 @@ def main():
         record(t_conc_sweep, a.url, a.model)
 
     out = {"when": time.strftime("%Y-%m-%dT%H:%M:%S"), "url": a.url, "model": a.model,
-           "suite": a.suite, "results": results}
+           "suite": a.suite, "weights": winfo, "results": results}
     path = a.out or "qwen4-bench-%s.json" % out["when"].replace(":", "")
     with open(path, "w", encoding="utf-8") as f:
         json.dump(out, f, indent=2, default=str)
