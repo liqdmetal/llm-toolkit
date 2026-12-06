@@ -8,13 +8,19 @@ tier fully resident — and that is what should decide routing, not model size.
 
 | lane | host / card | context | decode | prefill | experts resident | role |
 |---|---|---|---|---|---|---|
-| `qwen4_1m` | 5090, 32 GB, sm_120 | **1,048,576** (extrapolated past the 262,144 trained window) | 235 tok/s (Q4_K_XL) / 280-313 (IQ4_XS) | **4,120-5,070 tok/s** | **10,240 / 10,240** | deep: whole-repo or book ingestion, long agent transcripts, 200k-1M one-shots |
+| `qwen4_1m` | 5090, 32 GB, sm_120 | **1,048,576** (native — the model is trained at 1M) | 235 tok/s (Q4_K_XL) / 280-313 (IQ4_XS) | **4,120-5,070 tok/s** | **10,240 / 10,240** | deep: whole-repo or book ingestion, long agent transcripts, 200k-1M one-shots |
 | `qwen4` | 3090, 24 GB, sm_86 | 262,144 | 178-184 tok/s | 2,610-2,960 tok/s | 10,182 / 10,240 | work: default long-context agent turns, 32k-200k |
 | `vex` | 5080, 16 GB | 32,768 | varies | varies | n/a (dense 35B) | fast: routing, classification, short tool calls; leaves the card free for gaming |
 
-The engine reports the model's **trained** context as 262,144 (`--max-context 1048576 is
-past the model's trained context of 262144 and no rope scaling is active`). The 1M run
-is extrapolation; a needle at 900k still passed, but treat >262k as unproven at scale.
+**1M is native, not extrapolated.** Qwen4-35B-A3B is trained at 1,048,576 — the GGUF
+carries `qwen4exp.context_length = 1048576` and Qwen's card says "Context Length:
+1,048,576 natively". The engine still prints `--max-context 1048576 is past the
+model's trained context of 262144`, and that warning is a **defaults artifact, not a
+model limit**: `generate.cpp` reads `rope.scaling.original_context_length` from the
+file (this GGUF has no such key) and otherwise keeps the compiled default
+`RopeScaling::orig_ctx = 262144` (`rope_scaling.hpp:63`). No RoPE scaling is needed at
+1M (rope theta 1e7, hybrid linear attention + 2048-token indexer budget are what buy
+the window); pass `--yarn-orig-ctx 1048576` if you want the warning to say 1M instead.
 
 Q4_K_XL at 262,144 measures **321 tok/s** (K-quants hit the fast prompt kernels that
 IQ4_XS skips); at 1M with KV streamed it is 235 tok/s.

@@ -41,13 +41,18 @@ resident. Speculative decoding via an MTP drafter packed from the same file's `b
    quarters of the window in VRAM and the whole K/V in pinned RAM. Without it the
    expert tier spills and decode falls from 235 to 140 tok/s.
 
-## Honest caveat
+## Native 1M — and why the engine argues with itself
 
-The engine reports the model's **trained** context as 262,144 ("`--max-context
-1048576 is past the model's trained context of 262144 and no rope scaling is
-active`"). The 1M run is extrapolation. A needle at 900k is still recalled exactly,
-but long-window quality past 262k is unproven — treat 262,144 as the window you can
-trust and 1M as reach, not a promise.
+The engine prints `--max-context 1048576 is past the model's trained context of 262144
+and no rope scaling is active`. That is a compiled default, not a model limit:
+`generate.cpp` reads `rope.scaling.original_context_length` out of the file, this GGUF
+carries no such key, so it keeps `RopeScaling::orig_ctx = 262144`
+(`rope_scaling.hpp:63`) and measures against it. The file itself says
+`qwen4exp.context_length = 1048576`, and Qwen's model card says "Context Length:
+1,048,576 natively". So 1M here is **native positions with no RoPE scaling** — rope
+theta 1e7 plus the hybrid linear attention and the 2048-token indexer budget are what
+buy the window, and it is why the 900k needle lands exactly rather than drifting.
+`--yarn-orig-ctx 1048576` makes the warning agree with the card.
 
 ## Comparison to the 46 GB basalt pack
 
