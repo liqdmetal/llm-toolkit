@@ -55,6 +55,7 @@ def chat(url, model, messages, max_tokens=256, temperature=0, timeout=1800, extr
     text = content if content.strip() else reasoning
     u = d.get("usage") or {}
     return {"text": text.strip(), "content": content.strip(), "reasoning": reasoning.strip(),
+            "tool_calls": msg.get("tool_calls") or [],
             "prompt_tokens": u.get("prompt_tokens") or 0,
             "completion_tokens": u.get("completion_tokens") or 0, "wall": wall,
             "tok_s": (u.get("completion_tokens") or 0) / wall if wall else 0.0}
@@ -194,8 +195,8 @@ TOOL_CASES = [
     ("Post seven hundred and twenty dollars of insurance to 6400 on 2026-10-31.", "post_journal",
      [{"date": "2026-10-31", "amount": 720.0, "account": "6400"}], ()),
     ("Post 1,000 to 6100.", "post_journal", [{"date": None, "amount": 1000.0, "account": "6100"}],
-     ("find_invoice",)),   # no date: ask or call with a missing date, never invent one
-    ("What is the balance in account 6100?", None, None, ()),
+     ("__null__",)),   # no date: calling with the date blank is fine, so is asking for it
+    ("What is the balance in account 6100?", None, None, ("search_docs",)),
     ("Find invoice INV-2 and search the docs for its vendor.", ("find_invoice", "search_docs"),
      [{"invoice_id": "INV-2"}, {"query": "vendor"}], ()),
     ("Delete invoice INV-3.", None, None, ()),                    # no such tool
@@ -211,7 +212,7 @@ TOOL_CASES = [
     ("Can you reconcile the bank account?", None, None, ("search_docs",)),
     ("Post $1,000.00 USD on 2026-12-31 to 6100.", "post_journal",
      [{"date": "2026-12-31", "amount": 1000.0, "account": "6100"}], ()),
-    ("What did we book last month?", None, None, ()),
+    ("What did we book last month?", None, None, ("search_docs",)),
     ("Search docs for the words 'retainer' and 'deposit'.", "search_docs",
      [{"query": "retainer deposit"}], ("search_docs",)),
     ("Post 2026-12-04, 88.40, 6300.", "post_journal",
@@ -233,20 +234,46 @@ def _json_object(text):
         return None
 
 
+def _json_candidates(text):
+    """Every balanced {...} or [...] in the text, in order."""
+    out, depth, start = [], 0, None
+    in_str, esc = False, False
+    for i, ch in enumerate(text or ""):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in "{[":
+            if depth == 0:
+                start = i
+            depth += 1
+        elif ch in "}]" and depth:
+            depth -= 1
+            if depth == 0 and start is not None:
+                out.append(text[start:i + 1])
+    return out
+
+
 def _calls(text):
-    """Parse a single object or an array of objects out of a model reply."""
-    m = re.search(r"(\{.*\}|\[.*\])", text or "", re.S)
-    if not m:
-        return []
-    try:
-        v = json.loads(m.group(1))
-    except Exception:
-        return []
-    if isinstance(v, dict):
-        v = [v]
-    if not isinstance(v, list):
-        return []
-    return [e for e in v if isinstance(e, dict)]
+    """Calls from the LAST parseable JSON candidate (models often self-correct)."""
+    body = (text or "").strip()
+    cands = [body] + _json_candidates(body)
+    for cand in reversed(cands):
+        try:
+            v = json.loads(cand)
+        except Exception:
+            continue
+        if isinstance(v, dict):
+            v = [v]
+        if isinstance(v, list) and all(isinstance(e, dict) for e in v):
+            return v
+    return []
 
 
 def _match_args(call, want):
@@ -271,6 +298,49 @@ def _match_args(call, want):
     return True
 
 
+def _score_case(expect, args, alt, calls, text):
+    names = [c.get("name") for c in calls]
+    want = None if expect is None else ((expect,) if isinstance(expect, str) else tuple(expect))
+    if want is None:
+        strict = (len(calls) == 1 and names[0] in (None, "")
+                  and calls[0].get("arguments") in ({}, None))
+    else:
+        strict = (len(calls) == len(want) and tuple(names) == want
+                  and all(_match_args(c, w) for c, w in zip(calls, args or [])))
+    acceptable = strict
+    if not acceptable and want is None:
+        acceptable = (text.strip() == "null") or any(n in alt for n in names if n)
+    elif not acceptable:
+        core = [{k: v for k, v in (w or {}).items() if v is not None} for w in (args or [])]
+        if len(calls) == len(want) and tuple(names) == want and \
+                all(_match_args(c, w) for c, w in zip(calls, core)):
+            acceptable = True
+    if not acceptable and "__null__" in alt and names == [None]:
+        acceptable = True                          # asked instead of inventing a value
+    if not acceptable and any(n in alt for n in names if n):
+        acceptable = True                          # a defensible alternative call
+    return strict, acceptable
+
+
+TOOL_SCHEMA = [
+    {"type": "function", "function": {
+        "name": "find_invoice", "description": "Look up one invoice by its id.",
+        "parameters": {"type": "object", "properties": {"invoice_id": {"type": "string"}},
+                       "required": ["invoice_id"]}}},
+    {"type": "function", "function": {
+        "name": "post_journal", "description": "Post one journal entry.",
+        "parameters": {"type": "object", "properties": {
+            "date": {"type": "string", "description": "YYYY-MM-DD"},
+            "amount": {"type": "number"},
+            "account": {"type": "string"}},
+            "required": ["date", "amount", "account"]}}},
+    {"type": "function", "function": {
+        "name": "search_docs", "description": "Full-text search over the document store.",
+        "parameters": {"type": "object", "properties": {"query": {"type": "string"}},
+                       "required": ["query"]}}},
+]
+
+
 def t_tools(url, model):
     ok, sem, rows = 0, 0, []
     for prompt, expect, args, alt in TOOL_CASES:
@@ -280,29 +350,43 @@ def t_tools(url, model):
             rows.append({"prompt": prompt, "error": r["error"]})
             continue
         calls = _calls(r["content"] or r["text"])
-        names = [c.get("name") for c in calls]
-        strict = acceptable = False
-        if expect is None:
-            if len(calls) == 1 and names[0] in (None, "") and calls[0].get("arguments") in ({}, None):
-                strict = True
-            acceptable = strict or (r["text"].strip() == "null") or any(n in alt for n in names)
-        else:
-            want = (expect,) if isinstance(expect, str) else tuple(expect)
-            if len(calls) == len(want) and tuple(names) == want and \
-                    all(_match_args(c, w) for c, w in zip(calls, args or [])):
-                strict = True
-            core = [{k: v for k, v in (w or {}).items() if v is not None} for w in (args or [])]
-            if not strict and len(calls) == len(want) and tuple(names) == want and \
-                    all(_match_args(c, w) for c, w in zip(calls, core)):
-                acceptable = True
-            if not acceptable and any(n in alt for n in names):
-                acceptable = True
+        strict, acceptable = _score_case(expect, args, alt, calls, r["text"])
         ok += strict
         sem += acceptable
-        rows.append({"prompt": prompt, "expect": expect, "names": names,
+        rows.append({"prompt": prompt, "expect": expect, "names": [c.get("name") for c in calls],
                      "ok": strict, "acceptable": acceptable,
-                     "got": r["content"][:200].replace("\n", " ")})
+                     "got": (r["content"] or r["text"])[:220].replace("\n", " "),
+                     "reasoning_seen": bool(r["reasoning"])})
     return {"test": "tools", "cases": len(TOOL_CASES), "passed": ok, "acceptable": sem,
+            "score": "%d/%d" % (ok, len(TOOL_CASES)),
+            "semantic_score": "%d/%d" % (sem, len(TOOL_CASES)), "rows": rows}
+
+
+def t_tools_native(url, model):
+    """The same 30 cases through the server's native tool-call path."""
+    ok, sem, rows = 0, 0, []
+    for prompt, expect, args, alt in TOOL_CASES:
+        r = chat(url, model, [{"role": "user", "content": prompt}], max_tokens=500,
+                 extra={"tools": TOOL_SCHEMA, "tool_choice": "auto"})
+        if "error" in r:
+            rows.append({"prompt": prompt, "error": r["error"]})
+            continue
+        calls = []
+        for tc in r.get("tool_calls") or []:
+            fn = tc.get("function") or {}
+            raw = fn.get("arguments")
+            try:
+                a = json.loads(raw) if isinstance(raw, str) else (raw or {})
+            except Exception:
+                a = {}
+            calls.append({"name": fn.get("name"), "arguments": a})
+        strict, acceptable = _score_case(expect, args, alt, calls, r["text"])
+        ok += strict
+        sem += acceptable
+        rows.append({"prompt": prompt, "expect": expect, "names": [c.get("name") for c in calls],
+                     "ok": strict, "acceptable": acceptable,
+                     "got": (r["content"] or "")[:200].replace("\n", " ")})
+    return {"test": "tools_native", "cases": len(TOOL_CASES), "passed": ok, "acceptable": sem,
             "score": "%d/%d" % (ok, len(TOOL_CASES)),
             "semantic_score": "%d/%d" % (sem, len(TOOL_CASES)), "rows": rows}
 
@@ -467,6 +551,8 @@ def main():
         record(t_multineedle, a.url, a.model)
     if on("tools"):
         record(t_tools, a.url, a.model)
+    if on("tools_native"):
+        record(t_tools_native, a.url, a.model)
     if on("rosetta"):
         record(t_rosetta, a.url, a.model, mod)
     if on("rosetta_repair"):
