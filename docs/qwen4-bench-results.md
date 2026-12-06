@@ -53,6 +53,26 @@ native 21/30, needle and Rosetta clean on both.
    62-66 °C, SM 2,793-2,895 MHz. 3090: 24,087 MiB, 268-389 W, 59-65 °C, SM 1,884-1,965
    MHz. Neither card is being throttled; both sit near their power limits under load.
 
+## The kv-resident sweep: negative result, production value stands
+
+| prompt tokens | 786,432 (production) | 524,288 | 1,048,576 |
+|---|---|---|---|
+| 1,487 | 783 | **966** | 609 † |
+| 10,680 | **377** | 328 | 315 |
+| 42,696 | **327** | 300 | 267 |
+| 85,384 | **308** | 284 | 254 |
+| VRAM | 31,291 MiB | 29,895 MiB | 32,148 MiB |
+
+† the same full-resident config measured 1,225 tok/s at this size on a cold first
+attempt — the 1.5k point is dominated by clocks and graph capture and is not usable for
+a decision.
+
+**Verdict: keep 786,432.** Full residency barely fits (32,148 of 32,607 MiB, 459 MiB
+spare) and costs 8-18% from 10k upward; halving it frees 1.4 GiB and costs 6-9% beyond
+10k. Neither trade beats the production value at the context lengths this lane exists
+for, so the long-context degradation is **not** caused by the resident split — that
+hypothesis is dead and the next one is the indexer/attention path (`--native`).
+
 ## Quality parity
 
 The uncensored IQ4_XS (3090) and the UD-Q4_K_XL (5090) builds answer the same on every
