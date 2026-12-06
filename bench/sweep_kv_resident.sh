@@ -32,7 +32,7 @@ PY
 
 start_serve() {  # $1 = resident cells; returns 1 if it never answers
   write_cfg "$1"
-  ( cd /home/strata-qwen4 && setsid nohup /home/qwen4-venv/bin/python -m serve.server \
+  ( cd /home/strata-qwen4/terminal && PYTHONPATH=. setsid nohup /home/qwen4-venv/bin/python -m serve.server \
       --engine strata --config "/home/qwen4-bench/cfg-$1.json" --port 18451 \
       < /dev/null > "$BASE/serve-$1.out" 2>&1 & )
   for _ in $(seq 1 140); do

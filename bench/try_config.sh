@@ -14,7 +14,7 @@ for _ in $(seq 1 40); do
 done
 
 echo "== starting $CFG"
-( cd /home/strata-qwen4 && setsid nohup /home/qwen4-venv/bin/python -m serve.server \
+( cd /home/strata-qwen4/terminal && PYTHONPATH=. setsid nohup /home/qwen4-venv/bin/python -m serve.server \
     --engine strata --config "$CFG" --port 18451 < /dev/null > "$OUT/serve-$TAG.out" 2>&1 & )
 
 code=000
