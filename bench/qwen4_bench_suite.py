@@ -139,7 +139,7 @@ def t_needle(url, model, ctx, depth=0.6, key=None, tag="needle"):
     parts = doc_tokens(ctx)
     parts[int(len(parts) * depth)] = "The maintenance passkey for the north lock is %s. " % key
     parts.append("\n\nQuestion: what is the maintenance passkey for the north lock? Answer with the code only.")
-    r = chat(url, model, [{"role": "user", "content": "".join(parts)}], max_tokens=32)
+    r = chat(url, model, [{"role": "user", "content": "".join(parts)}], max_tokens=256)
     if "error" in r:
         return {"test": tag, "ctx_target": ctx, "depth": depth, "error": r["error"]}
     return {"test": tag, "ctx_target": ctx, "prompt_tokens": r["prompt_tokens"], "depth": depth,
@@ -154,7 +154,7 @@ def t_multineedle(url, model, ctx=200000, n=6):
         at = int(len(parts) * (i + 0.5) / n)
         parts[at] = "Record %d: the inspection code for bay %d is %s. " % (i + 1, i + 1, k)
     parts.append("\n\nList every inspection code in order, one per line, codes only.")
-    r = chat(url, model, [{"role": "user", "content": "".join(parts)}], max_tokens=128)
+    r = chat(url, model, [{"role": "user", "content": "".join(parts)}], max_tokens=512)
     if "error" in r:
         return {"test": "multineedle", "error": r["error"]}
     found = sum(1 for k in keys if k in r["text"])
