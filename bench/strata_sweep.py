@@ -116,17 +116,33 @@ def wait_ready(port, process, timeout, sleep=time.sleep):
     return "no answer on /v1/models after %d s" % timeout
 
 
+def _kill_tree(process, sig):
+    """Signal a whole process group where the platform has them.
+
+    Windows has no process groups for Popen and no os.killpg, so fall back to the
+    handle: terminate() for the polite signal, kill() for the hard one. A sweep that
+    crashes on the platform it is developed on is worse than one that cannot sweep
+    POSIX trees.
+    """
+    if hasattr(os, "killpg"):
+        os.killpg(process.pid, sig)
+    elif sig == signal.SIGTERM:
+        process.terminate()
+    else:
+        process.kill()
+
+
 def stop(process, grace=30):
     if process.poll() is None:
         try:
-            os.killpg(process.pid, signal.SIGTERM)
+            _kill_tree(process, signal.SIGTERM)
         except (ProcessLookupError, PermissionError):
             process.terminate()
         try:
             process.wait(grace)
         except subprocess.TimeoutExpired:
             try:
-                os.killpg(process.pid, signal.SIGKILL)
+                _kill_tree(process, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 process.kill()
             process.wait(10)

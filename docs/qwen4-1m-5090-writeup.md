@@ -97,10 +97,13 @@ should ask for JSON in the text channel rather than rely on the native path.
 
 ## Comparison to the 46 GB basalt pack
 
-A single-file NVFP4 pack plus a bespoke engine reaching 1M with vision is a different
-trade: 46 GB does not fit 32 GB, so it needs offload or a bigger card. The GGUF path
-above is 24.7 GB, runs entirely in VRAM on one consumer GPU, keeps all 10,240 experts
-resident, and hits 1M with no vision. Pick per workload; they are not the same product.
+A single-file NVFP4 pack (`Plaguekind/Qwen4-35B-A3B-Parasyte-basalt`, 46.3 GB) plus the
+basalt engine reaches 1M *with vision*. Its card claims a 5090-class card "holds the pack
+whole (the experts pool is 18.1 GiB NVFP4)", so the 46 GB file size is not the resident
+footprint — **we have not run it and that claim is unverified here**. The GGUF path above
+*is* measured end to end: 24.7 GB across two shards, entirely in VRAM, all 10,240 experts
+resident, 1M, no vision. Pick per workload; they are not the same product, and the
+basalt line is the one with image and video input.
 
 ## Reproduce
 
