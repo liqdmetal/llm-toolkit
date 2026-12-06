@@ -1,0 +1,5 @@
+depth   1000 | ttft    0.9s | total    1.1s | 198.6 tok/s | recall OK | The user has given a repetitive list of boxes 0-39
+depth   8000 | ttft    3.0s | total    3.1s | 242.4 tok/s | recall OK | The user has given a long repetitive text with a s
+depth  32000 | ttft   11.4s | total   11.6s | 238.1 tok/s | recall OK | The user gave a long repetitive text with a specia
+depth 128000 | ttft   43.2s | total   43.4s | 210.2 tok/s | recall OK | The user has given a long repetitive text with one
+depth 240000 | ttft   92.0s | total   92.3s | 175.0 tok/s | recall OK | The user has given a long repetitive text with one
