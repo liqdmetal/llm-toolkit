@@ -22,6 +22,14 @@ import time
 import urllib.error
 import urllib.request
 
+
+def _endpoint(base):
+    """Accept a server root, a /v1 root, or the full completions URL."""
+    base = base.rstrip("/")
+    if base.endswith("/chat/completions"):
+        return base
+    return base + "/chat/completions"
+
 FILLER = ("The maintenance log for the eastern pumping station records routine checks of valve "
           "pressure, bearing temperature, and seal integrity. Crews noted nothing unusual beyond "
           "the usual wear. ")
@@ -63,7 +71,7 @@ def main():
     headers = {"Content-Type": "application/json"}
     if key:
         headers["Authorization"] = "Bearer " + key
-    req = urllib.request.Request(args.base_url, data=json.dumps(body).encode(), headers=headers)
+    req = urllib.request.Request(_endpoint(args.base_url), data=json.dumps(body).encode(), headers=headers)
 
     t0 = time.time()
     try:
