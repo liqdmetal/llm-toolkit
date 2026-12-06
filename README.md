@@ -28,7 +28,8 @@ MCP bridges, and OpenDecider on CPU.
 
 ## Tools
 
-- `bench/gguf_geometry.py` — window and KV cost from a GGUF header, no download.
+- `bench/gguf_geometry.py` — window, KV cost, weight quant and bits per weight from a GGUF header, no download.
+- `bench/scorecard.py` — one KPI table (decode, TTFT, tok/J, needle, tools, Rosetta, VRAM) across bench runs.
 - `bench/needle.py` — retrieval at depth, reported against the API's own token count.
 - `bench/ppl_kl.py` — perplexity and KL across two stacks on one corpus.
 - `bench/suite_runner.py` — instruction-following and knowledge suites.
