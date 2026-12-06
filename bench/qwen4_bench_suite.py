@@ -41,9 +41,13 @@ def chat(url, model, messages, max_tokens=256, temperature=0, timeout=1800, extr
             "temperature": temperature}
     if extra:
         body.update(extra)
+    headers = {"Content-Type": "application/json"}
+    key = os.environ.get("BENCH_API_KEY")
+    if key:
+        headers["Authorization"] = "Bearer " + key
     req = urllib.request.Request(url.rstrip("/") + "/chat/completions",
                                  json.dumps(body).encode(),
-                                 {"Content-Type": "application/json"})
+                                 headers)
     t0 = time.time()
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
