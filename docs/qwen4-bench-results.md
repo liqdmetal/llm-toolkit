@@ -69,9 +69,12 @@ a decision.
 
 **Verdict: keep 786,432.** Full residency barely fits (32,148 of 32,607 MiB, 459 MiB
 spare) and costs 8-18% from 10k upward; halving it frees 1.4 GiB and costs 6-9% beyond
-10k. Neither trade beats the production value at the context lengths this lane exists
-for, so the long-context degradation is **not** caused by the resident split — that
-hypothesis is dead and the next one is the indexer/attention path (`--native`).
+10k. The mechanism is in the engine's own log: at 786,432 it sizes
+`expert cache auto: 21.06 GiB free -> 10240 slots` (the whole expert tier); at 1,048,576
+it reports `19.70 GiB free -> 9959 slots`, i.e. **281 experts evicted to RAM** to buy the
+last 262,144 KV cells. That trade is never worth it on this card — the long-context
+degradation is **not** caused by the resident split, so that hypothesis is dead and the
+next one is the indexer/attention path (`--native`).
 
 ## Quality parity
 
