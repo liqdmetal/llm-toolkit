@@ -521,17 +521,9 @@ def t_conc_sweep(url, model, levels=(1, 2, 4, 8), out_tokens=128):
 # ---------------------------------------------------------------- main
 def weights_info(a):
     """quant_type / bits_per_weight for the output, from --gguf and/or the flags."""
-    w = {"quant_type": None, "bits_per_weight": None}
-    if a.gguf:
-        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        from gguf_geometry import weights
-        w = weights(a.gguf)
-        w["gguf"] = a.gguf
-    if a.quant:
-        w["quant_type"] = a.quant
-    if a.bpw is not None:
-        w["bits_per_weight"] = a.bpw
-    return w
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from gguf_geometry import weights_info as wi
+    return wi(a.gguf, a.quant, a.bpw)
 
 
 def main():

@@ -35,7 +35,7 @@ USAGE
     python3 bench/ppl_kl.py build-corpus --out bench/corpus/corpus-v1.jsonl
     python3 bench/ppl_kl.py probe --base-url URL --model NAME --label q3k \
         --api-key-file PATH --corpus bench/corpus/corpus-v1.jsonl \
-        --out bench/results/q3k.jsonl.gz
+        --out bench/results/q3k.jsonl.gz [--gguf model.gguf | --quant W4A16 --bpw 4.0]
     python3 bench/ppl_kl.py compare --ref bench/results/iq4xs.jsonl.gz \
         --cand bench/results/q3k.jsonl.gz
 """
@@ -414,6 +414,9 @@ def cmd_probe(args: argparse.Namespace) -> int:
     elif args.api_key_env:
         key = os.environ.get(args.api_key_env) or None
     ep = Endpoint(args.base_url, args.model, key)
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from gguf_geometry import weights_info
+    weights = weights_info(args.gguf, args.quant, args.bpw)  # before probing: fail fast
     segs = [json.loads(line) for line in Path(args.corpus).read_text(encoding="utf-8").splitlines() if line.strip()]
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -421,7 +424,7 @@ def cmd_probe(args: argparse.Namespace) -> int:
     with gzip.open(out, "wt", encoding="utf-8") as fh:
         fh.write(json.dumps({"kind": "header", "label": args.label, "model": ep.model,
                              "base_url": "(redacted)", "k": args.k,
-                             "corpus": Path(args.corpus).name,
+                             "corpus": Path(args.corpus).name, "weights": weights,
                              "when": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}) + "\n")
         for seg in segs:
             for ci, chunk in enumerate(chunk_text(seg["text"], args.chunk_tokens)):
@@ -452,6 +455,27 @@ def load_probe(path: str) -> tuple[dict[str, Any], dict[tuple[str, int, int], di
             for pi, p in enumerate(rec["positions"]):
                 pos_rows[(rec["seg"], rec["chunk"], pi)] = p
     return header, pos_rows
+
+
+def _weights_report(h_ref: dict[str, Any], h_cand: dict[str, Any],
+                    ppl_delta_pct: float) -> dict[str, Any]:
+    """Quant and bits per weight of each arm, and what each saved bit cost in PPL.
+
+    `ppl_pct_per_bit_saved` is the trade the screen exists to judge: a 1-bit arm
+    that saves 3.5 bits per weight against Q4 and loses 7% PPL costs 2% per bit.
+    Only reported when both arms carry a bpw and the candidate is smaller; probes
+    made before the header had a `weights` block report None, not a guess.
+    """
+    wr, wc = h_ref.get("weights") or {}, h_cand.get("weights") or {}
+    lr, lc = h_ref.get("label"), h_cand.get("label")
+    br, bc = wr.get("bits_per_weight"), wc.get("bits_per_weight")
+    saved = round(br - bc, 3) if br is not None and bc is not None else None
+    return {
+        "quant": {lr: wr.get("quant_type"), lc: wc.get("quant_type")},
+        "bits_per_weight": {lr: br, lc: bc},
+        "bpw_saved": saved,
+        "ppl_pct_per_bit_saved": round(ppl_delta_pct / saved, 3) if saved and saved > 0 else None,
+    }
 
 
 def cmd_compare(args: argparse.Namespace) -> int:
@@ -507,6 +531,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
         "mass_covered": {h_ref.get("label"): round(mass_ref / counted, 4) if counted else None,
                          h_cand.get("label"): round(mass_cand / counted, 4) if counted else None},
     }
+    report.update(_weights_report(h_ref, h_cand, report["ppl_delta_pct"]))
     worst.sort(reverse=True)
     report["top_divergences"] = [
         {"kl": round(kl, 3), "seg": seg, "pos": pos, "ref_top1": a, "cand_top1": b, "ref_mass": m}
@@ -544,6 +569,9 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--api-key", default=None)
     pr.add_argument("--api-key-file", default=None)
     pr.add_argument("--api-key-env", default="VLLM_API_KEY")
+    pr.add_argument("--gguf", default=None, help="served .gguf, read for quant type and bpw")
+    pr.add_argument("--quant", default=None, help="weight quant label, e.g. Q1_0_G128 or W4A16")
+    pr.add_argument("--bpw", type=float, default=None, help="bits per weight, if not read from --gguf")
 
     cp = sub.add_parser("compare")
     cp.add_argument("--ref", required=True)

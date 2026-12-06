@@ -130,6 +130,23 @@ def weights(path):
     }
 
 
+def weights_info(gguf=None, quant=None, bpw=None):
+    """The `weights` block the bench tools record: read from a GGUF, labels override.
+
+    `quant` / `bpw` are for checkpoints with no GGUF (AWQ, GPTQ, ...), or to correct
+    what the header says. With nothing given both fields are None, never guessed.
+    """
+    w = {"quant_type": None, "bits_per_weight": None}
+    if gguf:
+        w = weights(gguf)
+        w["gguf"] = gguf
+    if quant:
+        w["quant_type"] = quant
+    if bpw is not None:
+        w["bits_per_weight"] = bpw
+    return w
+
+
 def describe(path):
     meta, _ = read_header(path)
 

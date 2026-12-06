@@ -89,9 +89,11 @@ def test_d_from_top_falls_back_to_the_sampled_token_when_no_topk_is_returned():
 
 # ------------------------------------------------------------------ alignment
 
-def _write_probe(path, label, toks, lps=None):
+def _write_probe(path, label, toks, lps=None, weights=None):
     lps = lps or [-0.5] * len(toks)
     rows = [{"kind": "header", "label": label, "model": "m", "k": 2}]
+    if weights is not None:
+        rows[0]["weights"] = weights
     rows.append({"kind": "chunk", "seg": "s1", "seg_kind": "prose", "chunk": 0,
                  "prompt_tokens": len(toks),
                  "positions": [{"tok": t, "lp": lp, "top": [{"token": t, "logprob": lp}]}
@@ -122,6 +124,45 @@ def test_compare_accepts_identical_tokenization_and_reports_ppl(tmp_path, capsys
     assert out["mean_nll"]["bf16"] == pytest.approx(0.15)
     assert out["mean_nll"]["q3k"] == pytest.approx(0.25)
     assert out["ppl_delta_pct"] > 0
+
+
+# ------------------------------------------------------------------- weights
+
+def test_compare_reports_ppl_cost_per_bit_saved(tmp_path, capsys):
+    a, b = tmp_path / "a.jsonl.gz", tmp_path / "b.jsonl.gz"
+    _write_probe(a, "q4", ["x", "y"], [-0.1, -0.2],
+                 weights={"quant_type": "Q4_K", "bits_per_weight": 4.5})
+    _write_probe(b, "q1", ["x", "y"], [-0.2, -0.3],
+                 weights={"quant_type": "Q1_0_G128", "bits_per_weight": 1.125})
+    assert B.main(["compare", "--ref", str(a), "--cand", str(b)]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["quant"] == {"q4": "Q4_K", "q1": "Q1_0_G128"}
+    assert out["bpw_saved"] == pytest.approx(3.375)
+    assert out["ppl_pct_per_bit_saved"] == pytest.approx(out["ppl_delta_pct"] / 3.375, abs=1e-3)
+
+
+def test_compare_leaves_weights_none_for_probes_without_them(tmp_path, capsys):
+    # Probes written before the header carried `weights` must still compare.
+    a, b = tmp_path / "a.jsonl.gz", tmp_path / "b.jsonl.gz"
+    _write_probe(a, "old", ["x", "y"])
+    _write_probe(b, "new", ["x", "y"], weights={"quant_type": "Q4_K", "bits_per_weight": 4.5})
+    assert B.main(["compare", "--ref", str(a), "--cand", str(b)]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["bpw_saved"] is None and out["ppl_pct_per_bit_saved"] is None
+    assert out["quant"]["old"] is None
+
+
+def test_probe_header_records_the_weight_labels(tmp_path, monkeypatch):
+    corpus = tmp_path / "c.jsonl"
+    corpus.write_text(json.dumps({"id": "s", "kind": "prose", "text": "hi"}) + "\n")
+    monkeypatch.setattr(B, "score_chunk", lambda ep, text, k: {
+        "prompt_tokens": 1, "secs": 0.0, "positions": [{"tok": "hi", "lp": -0.1, "top": None}]})
+    out = tmp_path / "p.jsonl.gz"
+    assert B.main(["probe", "--base-url", "http://unused", "--model", "m", "--label", "w4",
+                   "--corpus", str(corpus), "--out", str(out), "--api-key-env", "UNSET_ENV_X",
+                   "--quant", "W4A16", "--bpw", "4.0"]) == 0
+    header, _ = B.load_probe(str(out))
+    assert header["weights"] == {"quant_type": "W4A16", "bits_per_weight": 4.0}
 
 
 # -------------------------------------------------------------------- corpus
