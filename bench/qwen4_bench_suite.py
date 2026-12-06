@@ -298,18 +298,21 @@ def _match_args(call, want):
     return True
 
 
-def _score_case(expect, args, alt, calls, text):
+def _score_case(expect, args, alt, calls, text, native=False):
     names = [c.get("name") for c in calls]
     want = None if expect is None else ((expect,) if isinstance(expect, str) else tuple(expect))
     if want is None:
-        strict = (len(calls) == 1 and names[0] in (None, "")
-                  and calls[0].get("arguments") in ({}, None))
+        if native:
+            strict = (len(calls) == 0)             # no tool call is the abstain
+        else:
+            strict = (len(calls) == 1 and names[0] in (None, "")
+                      and calls[0].get("arguments") in ({}, None))
     else:
         strict = (len(calls) == len(want) and tuple(names) == want
                   and all(_match_args(c, w) for c, w in zip(calls, args or [])))
     acceptable = strict
     if not acceptable and want is None:
-        acceptable = (text.strip() == "null") or any(n in alt for n in names if n)
+        acceptable = (not native and text.strip() == "null") or any(n in alt for n in names if n)
     elif not acceptable:
         core = [{k: v for k, v in (w or {}).items() if v is not None} for w in (args or [])]
         if len(calls) == len(want) and tuple(names) == want and \
@@ -345,7 +348,7 @@ def t_tools(url, model):
     ok, sem, rows = 0, 0, []
     for prompt, expect, args, alt in TOOL_CASES:
         r = chat(url, model, [{"role": "system", "content": TOOLS},
-                              {"role": "user", "content": prompt}], max_tokens=500)
+                              {"role": "user", "content": prompt}], max_tokens=800)
         if "error" in r:
             rows.append({"prompt": prompt, "error": r["error"]})
             continue
@@ -366,7 +369,7 @@ def t_tools_native(url, model):
     """The same 30 cases through the server's native tool-call path."""
     ok, sem, rows = 0, 0, []
     for prompt, expect, args, alt in TOOL_CASES:
-        r = chat(url, model, [{"role": "user", "content": prompt}], max_tokens=500,
+        r = chat(url, model, [{"role": "user", "content": prompt}], max_tokens=800,
                  extra={"tools": TOOL_SCHEMA, "tool_choice": "auto"})
         if "error" in r:
             rows.append({"prompt": prompt, "error": r["error"]})
@@ -380,7 +383,7 @@ def t_tools_native(url, model):
             except Exception:
                 a = {}
             calls.append({"name": fn.get("name"), "arguments": a})
-        strict, acceptable = _score_case(expect, args, alt, calls, r["text"])
+        strict, acceptable = _score_case(expect, args, alt, calls, r["text"], native=True)
         ok += strict
         sem += acceptable
         rows.append({"prompt": prompt, "expect": expect, "names": [c.get("name") for c in calls],
