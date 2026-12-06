@@ -9,18 +9,19 @@ Hermes.
 
 | | RTX 5090, 32 GB | RTX 3090, 24 GB |
 |---|---|---|
-| model | 27B, int4 W4A16 | 27B, int4 W4A16 |
-| window | 262,144 | 262,144 |
-| KV dtype | nvfp4 | int4 |
-| pool | 587,202 tokens | 279,240 tokens |
-| decode | 54.1 tok/s (c1), 419.5 (c8) | 51.4 tok/s (c1), 178.5 (c8) |
+| model | Qwen4-35B-A3B (MoE, ~3B active), UD-Q4_K_XL | Qwen4-35B-A3B, UD-IQ4_XS |
+| window | **1,048,576** | 262,144 |
+| KV | 4-bit, 5.28 KiB/token, 786,432 cells resident | 4-bit |
+| decode | 783 tok/s at 1.5k prompt, 308 at 85k | 178–184 tok/s |
+| experts resident | 10,240 / 10,240 | 10,182 / 10,240 |
 
-Both run vLLM with the reasoning parser and the tool-call parser on, so
-reasoning arrives in its own field and tool calls come back structured. The
-5090 additionally passes `enable_thinking: false` in its chat-template kwargs,
-so it answers without deliberating unless the caller asks. The 27B is a hybrid
-(16 of 64 layers are full attention), which is why a quarter-million window fits
-on a 24 GB card.
+The 5090 keeps the whole expert tier resident, so a million-token window costs KV
+residency rather than experts; `docs/qwen4-labstack.md` has the arithmetic and
+`docs/qwen4-1m-5090-writeup.md` the measurements. An IQ4_XS abliterated build of the
+same model serves the same window in 26,517 MiB, leaving 4.8 GB spare.
+
+The previous generation — a 27B hybrid at 262,144 under vLLM with nvfp4 KV — is retired.
+Its measurements remain in `docs/vllm-*` and `docs/bench-plan.md`.
 
 The operator box (RTX 5080, Windows) runs no model. It hosts Hermes, Lorca, the
 MCP bridges, and OpenDecider on CPU.
@@ -42,6 +43,11 @@ MCP bridges, and OpenDecider on CPU.
 ## Docs
 
 - `docs/lab-map.md` — what runs where, ports, windows, clients. Start here.
+- `docs/qwen4-labstack.md` — the Qwen4 lanes: windows, ports, models, and why the
+  1M warning is a defaults artifact.
+- `docs/qwen4-1m-5090-writeup.md` — how the million-token window was measured.
+- `docs/qwen4-bench-results.md` — per-suite results and what each setting cost.
+- `docs/hf-post-qwen4-1m.md` — the public write-up shipped with the pack release.
 - `docs/lorca-wiring.md` — wiring a lane into Lorca and Hermes, with the traps.
 - `docs/vllm-kv-sizing.md` — how to find a window a server will actually accept.
 - `docs/bench-plan.md` — the screen and the suites, and what they cost.
