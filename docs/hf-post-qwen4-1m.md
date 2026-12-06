@@ -34,6 +34,14 @@ repo's weights, not a rebuild.
 the "past the trained context of 262144" warning some engines print is a compiled default
 for models whose file omits `rope.scaling.original_context_length` — not a model limit.
 
+### Get it prebuilt
+
+The engine-specific rearrangement of these exact weights — trunk view, expert pool, MTP
+drafter in runtime form, and the serve config used for every number here — is published so
+nobody has to redo the conversion:
+
+**https://huggingface.co/liqdmetal/Qwen4-35B-A3B-1M-Strata-Pack** (46.9 GB, Apache-2.0)
+
 ### The two settings that matter
 
 1. **The expert arena lives in system RAM, and the PLE table must be streamed, not
@@ -56,6 +64,23 @@ for models whose file omits `rope.scaling.original_context_length` — not a mod
   slots take 7.41 GiB that the expert cache needed. On a 32 GB card, VRAM is the binding
   constraint before the scheduler is.
 
+### Same window, uncensored weights
+
+The identical pipeline runs an abliterated IQ4_XS build of this model — Smaug's
+`Uncensored-Dial` — at the same 1,048,576 tokens, and it *fits better* because the expert
+tier is smaller:
+
+| | UD-Q4_K_XL (base) | Smaug IQ4_XS (uncensored) |
+|---|---|---|
+| slots | 1,048,576 | 1,048,576 |
+| VRAM | 31,291 MiB | **26,517 MiB** |
+| decode at 1.5k / 10.7k / 42.7k / 85.4k | 783 / 377 / 327 / 308 | **401 / 347 / 371 / 321** |
+| needle at 42,692 (60% depth) | hit | hit |
+| six planted needles at 65,086 | 6/6 | 6/6 |
+| refusals, 12-prompt probe | 6/6 refused with the steering vector off | **0** |
+
+That 4.8 GB of headroom is expert cache or context, free.
+
 ### Quality at this quant
 
 Needle retrieval at 42.7k tokens (60% depth): hit. Six planted needles: 6/6. Structured
@@ -71,6 +96,14 @@ weights.
   it is ~21 GiB and the window does not fit at any usable quant.
 - Speculative decoding from a drafter packed out of the same file's `blk.40` gives 1.79
   tokens per round at 78% acceptance — worth an hour of setup on interactive work.
+- **If you point the PLE argument at the full source model, every shared tensor reports as
+  a duplicate** — the engine loads that file as a second shard. Extract
+  `per_layer_token_embd.weight` into its own ~11.5 GB GGUF and pass that instead.
+- **IQ4_XS sources need one extra step:** the shared-expert projections
+  (`ffn_{down,gate,up}_shexp`) are Q8_0 in UD-Q4_K_XL but IQ4_XS in most other quants, and
+  the engine's native path only accepts the Q8_0 layout. Re-quantize those 120 tensors
+  shape-preserving before packing — and pass the *byte* shape to the GGUF writer, which
+  reverses it, or every matrix lands transposed.
 - Bench scripts (decode ladder, needle/multi-needle, schema validity, 30-case tool suite,
   paired A/B with a bootstrap CI): `github.com/liqdmetal/llm-toolkit/tree/master/bench`.
   MIT.
