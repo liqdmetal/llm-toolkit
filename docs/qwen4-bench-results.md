@@ -117,6 +117,23 @@ cost ~0.46 GiB each, the expert tier should survive intact, and the window shoul
 ~12 ms → roughly 640 tok/s aggregate. If that holds, the lab gets a throughput lane and
 the 1M lane stays for depth.
 
+## Cheap cloud models, measured (2026-12-06)
+
+Same 30 tool cases, same parser, Nous portal, live non-batch endpoints only:
+
+| model | $/M in | $/M out | window | strict | acceptable |
+|---|---|---|---|---|---|
+| upstage/solar-mini-4-5 | 0.010 | 0.040 | 524,288 | 29/30 | 30/30 |
+| ~z-ai/glm-flash-latest | 0.036 | 0.081 | 1,048,576 | 25/30 | 28/30 |
+| deepseek/deepseek-v4.1-flash-1017 | 0.030 | 0.120 | 1,048,576 | 30/30 | 30/30 |
+| qwen/qwen3.7-flash | 0.030 | 0.130 | 1,000,000 | 25/30 | 27/30 |
+| stealth/tinsel-alpha | 0 | 0 | 1,048,576 | 21/30 | 22/30 |
+
+Two traps worth writing down: `:batch` ids (`glm-5.3-flash:batch`, `gpt-oss-20b:batch`,
+`deepseek-v4.1-flash-1017:batch`) are only on `/api/v1/batches` and return 404 on
+`/chat/completions`; the free tier of `solar-mini-4-5` rejects requests with
+`400 missing tags`, i.e. it wants the payload tagged for data use.
+
 ## Tool-call ceiling, and what a prompt is worth
 
 Same 30 cases, same parser, one variable: the system prompt. The original said "if no tool
