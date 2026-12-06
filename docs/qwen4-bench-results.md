@@ -117,6 +117,28 @@ cost ~0.46 GiB each, the expert tier should survive intact, and the window shoul
 ~12 ms → roughly 640 tok/s aggregate. If that holds, the lab gets a throughput lane and
 the 1M lane stays for depth.
 
+## Batch 2 on the Smaug lane: still loses
+
+Same question asked of the 1M lane (IQ4_XS, `--batch 2 --batch-mtp`, ~500-token prompts with
+a distinct prefix every round, 192 output tokens):
+
+| config | 1 stream | 2 streams aggregate | VRAM |
+|---|---|---|---|
+| baseline | **251 tok/s** | **318** | 26,517 MiB |
+| `--batch 2` | 123 | 165 | 32,015 MiB |
+
+Both axes halve, and the slots take 5.5 GiB. Two concurrent streams on the *unbatched* lane
+still reach 318 against 251 for one, so the engine interleaves without slots — batching
+subtracts from that, it does not add.
+
+Method note: the first attempt sent one prompt to every request, so the two-stream arm rode
+the prefix cache the one-stream arm had just filled and reported 186 tok/s against 41. That
+is a measurement artifact, not a batching win. Distinct prefixes, or the number is fiction.
+
+Also tested and rejected on this lane: full KV residency (`--kv-resident 1048576`, 27,907 MiB)
+measured 393.9 / 345.7 / 377.9 / 325.1 against the baseline's 401.4 / 346.7 / 370.6 / 321.1 —
+inside run-to-run noise, for 1.4 GiB of VRAM. KV residency is not a lever; expert residency is.
+
 ## Quality parity
 
 The uncensored IQ4_XS (3090) and the UD-Q4_K_XL (5090) builds answer the same on every
