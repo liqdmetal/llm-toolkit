@@ -30,25 +30,28 @@ thing the `--kv-resident` sweep is for.
 | 6 needles scattered in 65k | 6/6, in order | 6/6, in order |
 | Rosetta envelope, 3 cases | 3/3 valid | 3/3 valid |
 | Rosetta repair (broken → fixed) | 3/3 | 3/3 |
-| tools, JSON-in-text, 30 cases | 22 strict / **28 semantic** | (see tools3-3090) |
-| tools, native `tool_calls`, 30 cases | 14 strict / 19 semantic* | — |
+| tools, JSON-in-text, 30 cases | 22 strict / **28 semantic** | 22 strict / **27 semantic** |
+| tools, native `tool_calls`, 30 cases | 16 strict / **21 semantic** | 14 strict / 19 semantic* |
+| concurrency sweep (aggregate tok/s) | 424 → 422 → 426 → 426 | 213 → 233 → **247** → 247 |
 
-\* measured before abstain scoring was fixed for the native path; re-run pending.
+\* 3090 native run predates the native abstain fix; the 5090 moved 19 → 21 when scoring
+became fair, so expect the 3090 to land near 21 too.
 
 ## Three findings worth keeping
 
-1. **Concurrency buys nothing.** Aggregate decode is flat from 1 to 8 streams on both
-   cards (5090: 424 → 422 → 426 → 426; 3090: 246 → 248 → 252 → 251) while per-stream
-   rates divide exactly (425 → 213 → 142 → 107 → 61). The server queues requests instead
-   of batching them. Extra sessions add latency, not throughput, so the lane's ceiling is
-   one request at a time until the server learns to batch.
+1. **Concurrency is a queue, not a batch — and the two cards disagree.**
+   The 5090 is flat from 1 to 8 streams (424 → 426 tok/s) while per-stream rates divide
+   exactly (425 → 213 → 142 → 107 → 61): it is saturated by a single stream, so extra
+   sessions only add latency. The 3090 gains **+16%** to 4 streams (213 → 247) before
+   flattening, which means it still had compute to sell. Practical rule: one session on
+   the 5090, up to four on the 3090.
 2. **Native tool calls lose to JSON in text on this fork.** Text-JSON 28/30 semantic;
-   the `tools`/`tool_calls` path reaches for `search_docs` on journal prompts and
-   sometimes emits nothing. Prompt for JSON, parse the last balanced object (the model
-   self-corrects mid-reply), do not rely on the dialect.
+   `tools`/`tool_calls` reaches for `search_docs` on journal prompts and sometimes emits
+   nothing. Prompt for JSON, parse the last balanced object (the model self-corrects
+   mid-reply), do not rely on the dialect.
 3. **Card utilisation is honest.** 5090: 94-99% util, 31,351/32,607 MiB, 416-496 W,
    62-66 °C, SM 2,793-2,895 MHz. 3090: 24,087 MiB, 268-389 W, 59-65 °C, SM 1,884-1,965
-   MHz. Neither card is being throttled; both are near their power limits under load.
+   MHz. Neither card is being throttled; both sit near their power limits under load.
 
 ## Quality parity
 
