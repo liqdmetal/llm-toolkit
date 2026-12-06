@@ -8,9 +8,27 @@ tier fully resident — and that is what should decide routing, not model size.
 
 | lane | host / card | context | decode | prefill | experts resident | role |
 |---|---|---|---|---|---|---|
-| `qwen4_1m` | 5090, 32 GB, sm_120 | **1,048,576** | **~280-313 tok/s** | **4,120-5,070 tok/s** | **10,240 / 10,240** | deep: whole-repo or book ingestion, long agent transcripts, 200k-1M one-shots |
+| `qwen4_1m` | 5090, 32 GB, sm_120 | **1,048,576** (extrapolated past the 262,144 trained window) | 235 tok/s (Q4_K_XL) / 280-313 (IQ4_XS) | **4,120-5,070 tok/s** | **10,240 / 10,240** | deep: whole-repo or book ingestion, long agent transcripts, 200k-1M one-shots |
 | `qwen4` | 3090, 24 GB, sm_86 | 262,144 | 178-184 tok/s | 2,610-2,960 tok/s | 10,182 / 10,240 | work: default long-context agent turns, 32k-200k |
 | `vex` | 5080, 16 GB | 32,768 | varies | varies | n/a (dense 35B) | fast: routing, classification, short tool calls; leaves the card free for gaming |
+
+The engine reports the model's **trained** context as 262,144 (`--max-context 1048576 is
+past the model's trained context of 262144 and no rope scaling is active`). The 1M run
+is extrapolation; a needle at 900k still passed, but treat >262k as unproven at scale.
+
+Q4_K_XL at 262,144 measures **321 tok/s** (K-quants hit the fast prompt kernels that
+IQ4_XS skips); at 1M with KV streamed it is 235 tok/s.
+
+### Two lessons from making 1M fit with Q4_K_XL
+
+1. The expert arena is a **host-RAM** buffer, not VRAM. Q4_K_XL's is 19.92 GiB against
+   IQ4_XS's 16.25. With the PLE table `--ple-io ram` (11.5 GiB mlocked) the box has
+   nothing left: the engine waits 20 s for the arena, then the OOM killer takes it —
+   the 5090 went unresponsive for ~20 minutes with load 60. `--ple-io direct` (PLE
+   streamed from SSD) frees the 11.5 GiB and is mandatory for this pack.
+2. At 1M, Q4_K_XL's VRAM needs exceed the card by ~0.44 GiB, so `--kv-resident 786432`
+   (¾ of the window in VRAM, whole KV in pinned RAM) is what makes 1,048,576 fit:
+   31.3 GB VRAM, 29/30 GB RAM. Without it: `allocate` fails or the tier spills.
 
 5090 depth bench (q4_0 KV, needle at 60% depth):
 262k -> 51.7 s TTFT (5,070 tok/s), 524k -> 110.1 s (4,760 tok/s), **900k -> 218.4 s
@@ -73,7 +91,7 @@ Hermes providers (both verified in the picker):
 | provider | api | model | context |
 |---|---|---|---|
 | `qwen4` | `http://127.0.0.1:18451/v1` (SSH forward -> 3090) | `qwen4-35b-a3b-uncensored` | 262,144 |
-| `qwen4_1m` | `http://192.168.1.232:18451/v1` (5090, port opened in firewalld) | `qwen4-35b-a3b-1m` | 1,048,576 |
+| `qwen4_1m` | `http://192.168.1.232:18451/v1` (5090, port opened in firewalld) | `qwen4-35b-a3b-1m-q4kxl` | 1,048,576 |
 
 Fleet lanes: `qwen4-3090-262k`, `qwen4-5090-1m`.
 
