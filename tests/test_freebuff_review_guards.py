@@ -1,5 +1,6 @@
 """Synthetic checks for token-count and multi-GPU attribution guards."""
 import concurrent.futures
+import importlib
 import io
 import json
 import sys
@@ -22,13 +23,10 @@ _PATH_AT_IMPORT = list(sys.path)
 #: any other test runs, so the extra path entry survived the whole session and
 #: every later test resolved imports through it.
 #:
-#: WHAT NOT TO DO, measured: loading the same source a second time under a
-#: private name (``spec_from_file_location``) also removes the path residue, but
-#: it creates a SECOND module object with its own module-level state. Two copies
-#: of the lane module disagree about that state, and it turned one suite failure
-#: into two -- test_pool_startup_is_outside_the_coverage_window began failing in
-#: the full suite, because it reasons about timing state the private copy had
-#: reset. One shared module, no leftover path: that is the whole fix.
+#: One module object, imported once under its own name. Loading the same source
+#: again under a private name would also restore the path, but the object it
+#: produces is not the one every other importer reaches, so a patch applied here
+#: would leave the module they call untouched.
 _saved_path = list(sys.path)
 try:
     sys.path.insert(0, str(_LANE))
@@ -44,9 +42,15 @@ def test_the_module_scope_load_leaves_no_import_state_behind():
     assert _PATH_AFTER_IMPORT == _PATH_AT_IMPORT, (
         "loading the lane module changed sys.path for later tests: %r"
         % [e for e in _PATH_AFTER_IMPORT if e not in _PATH_AT_IMPORT])
-    assert sys.modules.get("vllm_baseline") is bench, (
-        "the lane module must be the single shared 'vllm_baseline' entry, not a "
-        "private second copy with its own module-level state")
+
+
+def test_a_patch_here_reaches_the_module_other_importers_get():
+    """Later tests patch this module, so it has to be the object they import."""
+    marker = object()
+    with mock.patch.object(bench, "request", marker):
+        assert importlib.import_module("vllm_baseline").request is marker, (
+            "a second copy of the lane module would keep this patch to itself "
+            "while every other importer still called the unpatched one")
 
 
 def _args():
