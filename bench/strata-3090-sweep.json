@@ -1,0 +1,33 @@
+{
+  "_note": "Plan for bench/strata_sweep.py on the 3090. The command is the launch from docs/qwen4-3090.md with the engine flags on the command line. If your server takes them from strata-3090.json instead, set config_file and move each variant's flags into its config block. Paths are relative to cwd; set cwd to the Strata tree. Never run: check with --dry-run first.",
+  "cwd": "SET-ME: the Strata tree on the 3090",
+  "env": {"LD_LIBRARY_PATH": "SET-ME: the directory holding the CUDA 13 libs copied from the 5090"},
+  "port": 18451,
+  "model": "SET-ME: the served model name",
+  "ready_timeout_s": 1200,
+  "command": ["python", "-m", "serve.server", "--engine", "strata", "--config", "strata-3090.json", "--port", "{port}",
+    "--pack", "packs/pack-trunk40-bin", "--native", "trunk40.gguf", "--ple-gguf", "SET-ME: shard 2", "--ple-io", "ram",
+    "--kv", "int8", "--max-context", "262144", "--expert-cache", "10240", "--expert-profile", "prof40x256.bin",
+    "--mtp", "MTP/rt-q4_0-dvocab", "--mtp-hnorm", "stream", "--mtp-q4", "all", "--spec", "4", "--spec-min-p", "0.35",
+    "--prefill", "512", "--control-vector-scaled", "qwen4-35b-a3b-cvec-nht.gguf:1.0", "--cvec-mode", "project",
+    "--control-vector-layer-range", "1", "39"],
+  "short": {"prompt": "Explain, step by step, how a B-tree keeps itself balanced when keys are inserted.", "max_tokens": 256, "runs": 5},
+  "long": {"prompt_file": "SET-ME: the 113,927-token prompt used in docs/qwen4-3090.md", "max_tokens": 256, "runs": 1},
+  "variants": [
+    {"name": "baseline"},
+    {"name": "cache-12288", "flags": {"--expert-cache": "12288"}},
+    {"name": "cache-14336", "flags": {"--expert-cache": "14336"}},
+    {"name": "cache-16640", "flags": {"--expert-cache": "16640"}},
+    {"name": "prefill-1024", "flags": {"--prefill": "1024"}},
+    {"name": "prefill-2048", "flags": {"--prefill": "2048"}},
+    {"name": "prefill-auto", "flags": {"--prefill": "auto"}},
+    {"name": "spec4-p020", "flags": {"--spec-min-p": "0.20"}},
+    {"name": "spec6-p020", "flags": {"--spec": "6", "--spec-min-p": "0.20"}},
+    {"name": "spec6-p035", "flags": {"--spec": "6"}},
+    {"name": "spec8-p020", "flags": {"--spec": "8", "--spec-min-p": "0.20"}},
+    {"name": "spec8-p035", "flags": {"--spec": "8"}},
+    {"name": "spec4-p050", "flags": {"--spec-min-p": "0.50"}},
+    {"name": "no-spec", "flags": {"--spec": "0"}},
+    {"name": "no-cvec", "drop": ["--control-vector-scaled", "--cvec-mode", "--control-vector-layer-range"]}
+  ]
+}
