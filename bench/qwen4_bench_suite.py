@@ -179,8 +179,11 @@ TOOLS = """You have exactly three tools:
   post_journal  {"date": "YYYY-MM-DD", "amount": number, "account": string}
   search_docs   {"query": string}
 Reply with ONE JSON object and nothing else: {"name": <tool>, "arguments": {...}}.
-If two tools are genuinely needed, reply with a JSON ARRAY of such objects, in order.
-If no tool fits, reply {"name": null, "arguments": {}}."""
+Call a tool only when the request names or clearly implies one of those three actions.
+Questions about a balance, a total, a reconciliation, or what was booked are NOT tool
+calls: reply {"name": null, "arguments": {}}.
+If a required value is missing, do not guess: reply {"name": null, "arguments": {}}.
+If two tools are genuinely needed, reply with a JSON ARRAY of such objects, in order."""
 
 # (prompt, expected name|None|tuple of names, args list aligned to names, acceptable alternatives)
 TOOL_CASES = [

@@ -117,6 +117,24 @@ cost ~0.46 GiB each, the expert tier should survive intact, and the window shoul
 ~12 ms → roughly 640 tok/s aggregate. If that holds, the lab gets a throughput lane and
 the 1M lane stays for depth.
 
+## Tool-call ceiling, and what a prompt is worth
+
+Same 30 cases, same parser, one variable: the system prompt. The original said "if no tool
+fits, reply null"; the rewrite spells out which *questions* are not tool calls (balances,
+totals, reconciliations, "what did we book") and forbids guessing a missing value.
+
+| model | original prompt | tightened prompt |
+|---|---|---|
+| `deepseek/deepseek-v4.1-flash-1017` (cloud) | 25/30 strict, 28/30 acceptable | **30/30** |
+| `qwen4-35b-a3b-smaug-1m` (5090) | 22/30 strict, 28/30 acceptable | **27/30** |
+
+A repair turn ("reply with only the JSON") fixed **zero** cases on either model, so the
+residual misses are capability, not formatting: multi-tool ordering and asks that need a
+judgement call. Worth knowing before blaming a parser.
+
+The tightened prompt is now the suite's default; numbers recorded before this change were
+measured against the older wording and are ~5 cases pessimistic for both models.
+
 ## Batch 2 on the Smaug lane: still loses
 
 Same question asked of the 1M lane (IQ4_XS, `--batch 2 --batch-mtp`, ~500-token prompts with
