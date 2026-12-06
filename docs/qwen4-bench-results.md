@@ -94,10 +94,23 @@ lands at ~410 tok/s aggregate against 425 tok/s for a single request. **VRAM is 
 binding constraint, not the scheduler.** Every slot you add takes RAM-resident experts
 away, and the expert miss cost eats the batching gain almost exactly.
 
-Second finding, and the reason it is not adopted: the **8-stream arm hung** (no engine
-log writes for ten minutes, requests queued behind 4 slots). Concurrency above the slot
-count is not safe on this build yet. 4 sessions on this card, and only with a context
-small enough that the slots don't evict the expert tier.
+Measured concurrency curve in batch mode (4 slots, 262k), against the unbatched lane:
+
+| streams | `--batch 4` aggregate | per stream | production aggregate |
+|---|---|---|---|
+| 1 | 236 | 236 | **425** |
+| 2 | 325 | 163 | 422 |
+| 4 | 378 | ~95 | 426 |
+| 8 | **382** | 48-98 | 426 |
+
+Batch mode buys conversation count, not throughput: 1.62x scaling to 8 streams, every
+slot staying live at ~95 tok/s, and it still finishes *behind* the unbatched lane because
+the evicted experts cost more than the shared window saves. Quality is unaffected —
+needle hit, multi-needle 6/6 in batch mode.
+
+Correction on the earlier record: an intermediate read reported the 8-stream arm as hung.
+It was not — the engine log had not flushed. The run completed, and the numbers above are
+its output.
 
 Next experiment, with the prediction written first: **batch 4 at 65,536** — slots should
 cost ~0.46 GiB each, the expert tier should survive intact, and the window should drop to
