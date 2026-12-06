@@ -31,11 +31,11 @@ thing the `--kv-resident` sweep is for.
 | Rosetta envelope, 3 cases | 3/3 valid | 3/3 valid |
 | Rosetta repair (broken → fixed) | 3/3 | 3/3 |
 | tools, JSON-in-text, 30 cases | 22 strict / **28 semantic** | 22 strict / **27 semantic** |
-| tools, native `tool_calls`, 30 cases | 16 strict / **21 semantic** | 14 strict / 19 semantic* |
+| tools, native `tool_calls`, 30 cases | 16 strict / **21 semantic** | 16 strict / **21 semantic** |
 | concurrency sweep (aggregate tok/s) | 424 → 422 → 426 → 426 | 213 → 233 → **247** → 247 |
 
-\* 3090 native run predates the native abstain fix; the 5090 moved 19 → 21 when scoring
-became fair, so expect the 3090 to land near 21 too.
+Both cards score identically on every structural test — text-JSON 27-28/30 semantic,
+native 21/30, needle and Rosetta clean on both.
 
 ## Three findings worth keeping
 
