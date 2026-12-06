@@ -76,9 +76,59 @@ last 262,144 KV cells. That trade is never worth it on this card — the long-co
 degradation is **not** caused by the resident split, so that hypothesis is dead and the
 next one is the indexer/attention path (`--native`).
 
+## Batch slots: works as designed, and still loses on this card
+
+`--batch 4 --batch-mtp` at 262,144 (config `cfg-batch4.json`), from the engine's own log:
+
+| reading | value | meaning |
+|---|---|---|
+| slot cost | **1.85 GiB each**, 7.41 GiB for 4 | taken straight out of the expert tier |
+| expert cache `auto` | **8,824 slots** (from 10,240) | 1,416 experts pushed to RAM |
+| expert cache hit | **90.3%** (+3.1% over PCIe) | ~1 in 10 routed experts crosses the bus |
+| batch window | **18.76 ms** for avg **7.69 rows** | = ~410 tok/s aggregate |
+| window split | GPU-reach 9.88 ms + **CPU experts 6.03 ms** + commit/emit 2.85 | a third of every window is the evicted experts |
+| MTP | **503 of 512 proposals accepted (98.2%)** | the drafter is not the problem |
+
+So batching genuinely works — 7.69 tokens per window, 98.2% draft acceptance — and still
+lands at ~410 tok/s aggregate against 425 tok/s for a single request. **VRAM is the
+binding constraint, not the scheduler.** Every slot you add takes RAM-resident experts
+away, and the expert miss cost eats the batching gain almost exactly.
+
+Second finding, and the reason it is not adopted: the **8-stream arm hung** (no engine
+log writes for ten minutes, requests queued behind 4 slots). Concurrency above the slot
+count is not safe on this build yet. 4 sessions on this card, and only with a context
+small enough that the slots don't evict the expert tier.
+
+Next experiment, with the prediction written first: **batch 4 at 65,536** — slots should
+cost ~0.46 GiB each, the expert tier should survive intact, and the window should drop to
+~12 ms → roughly 640 tok/s aggregate. If that holds, the lab gets a throughput lane and
+the 1M lane stays for depth.
+
 ## Quality parity
 
 The uncensored IQ4_XS (3090) and the UD-Q4_K_XL (5090) builds answer the same on every
 structural test here — same needles, same envelopes, same tool behaviour. At this sample
 size there is no measurable quality argument for one quant over the other; use the 5090
 for window and speed, the 3090 for availability.
+
+Final gate on the restored 5090 production lane (1M, `--kv-resident 786432`):
+
+| test | result |
+|---|---|
+| needle at 42,692 prompt tokens, 60% depth | **hit** (ZQ-4909-MARLIN) |
+| multi-needle, 6 planted | **6/6** |
+| Rosetta envelope validity | **3/3** |
+| Rosetta repair round-trip | **3/3** |
+| tool cases | 22/30 strict, **28/30 semantic** |
+
+## What is still unproven
+
+- `--native` (stream-token, QSA, indexer, PLE postops) has not been A/B'd; it is the only
+  remaining candidate for the long-context collapse.
+- `--spec 2/6` and `--spec-min-p` have not been swept; MTP accepts 98.2% at `--spec 4`,
+  which suggests the draft length is already near the ceiling but the interaction with
+  context depth is unmeasured.
+- Batch at a context small enough to preserve the expert tier (predicted 640 tok/s) is
+  untested.
+- Every number here is single-shot per configuration except where stated; `qwen4_ab.py`
+  exists so the ones that matter get repeated and gated.
