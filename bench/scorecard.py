@@ -17,6 +17,11 @@ Columns:
   tools, native tools, rosetta, repair  passed / cases
                  (native tools = the server's tool-call parser, not ours)
   mem GiB        peak GPU memory over the whole run
+
+GPU columns (tok/J, mem) need the serving GPU's own readings. A run made with
+--remote records none; an older run against a remote endpoint recorded the
+bench box's idle GPU instead, which shows as utilisation that never passes
+LOCAL_UTIL_MIN, so those columns are left empty rather than shown wrong.
 """
 import argparse
 import csv
@@ -32,6 +37,11 @@ COLS = ["run", "model", "quant", "bpw", "dec@2k", "dec@128k", "ttft@2k", "tok/J@
 # the prefix was cached), not a measurement. Shown as "-".
 MAX_TOK_S = 1e5
 
+# A GPU that served the run peaks near 100% during decode or prefill; a bench box
+# whose GPU only drew the desktop stays far below. Under this, GPU readings are
+# not the model's.
+LOCAL_UTIL_MIN = 50.0
+
 
 def _frac(a, b):
     return f"{a}/{b}" if b else None
@@ -39,6 +49,14 @@ def _frac(a, b):
 
 def _rate(v):
     return v if v is not None and v < MAX_TOK_S else None
+
+
+def _gpu_is_server(d):
+    if d.get("gpu_telemetry", "local") != "local":
+        return False
+    utils = [((r.get("telemetry") or {}).get("gpu_util") or {}).get("max") for r in d["results"]]
+    utils = [u for u in utils if u is not None]
+    return bool(utils) and max(utils) >= LOCAL_UTIL_MIN
 
 
 def _decode_at(results, ctx):
@@ -62,12 +80,13 @@ def score(path):
     row.update(run=os.path.splitext(os.path.basename(path))[0], model=d.get("model"),
                quant=w.get("quant_type"), bpw=w.get("bits_per_weight"))
 
+    gpu = _gpu_is_server(d)
     d2k, d128k = _decode_at(res, 2048), _decode_at(res, 131072)
     if d2k:
         row["dec@2k"] = _rate(d2k.get("decode_tok_s"))
         row["ttft@2k"] = d2k.get("ttft_s")
         watts = ((d2k.get("telemetry") or {}).get("power_w") or {}).get("avg")
-        if watts and row["dec@2k"]:
+        if gpu and watts and row["dec@2k"]:
             row["tok/J@2k"] = round(row["dec@2k"] / watts, 3)
     if d128k:
         row["dec@128k"] = _rate(d128k.get("decode_tok_s"))
@@ -90,7 +109,7 @@ def score(path):
         row[col] = _frac(sum(r.get(key, 0) for r in rs), sum(r.get("cases", 0) for r in rs))
 
     mems = [((r.get("telemetry") or {}).get("mem_mib") or {}).get("max") for r in res]
-    mems = [m for m in mems if m]
+    mems = [m for m in mems if m and gpu]
     row["mem GiB"] = round(max(mems) / 1024, 1) if mems else None
     return row
 

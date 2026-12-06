@@ -3,7 +3,9 @@
 compliance, concurrency, and GPU telemetry.
 
 Runs against any OpenAI-compatible endpoint. Designed to run ON the serving box so
-telemetry (nvidia-smi) and the prompt traffic stay local.
+telemetry (nvidia-smi) and the prompt traffic stay local. Against a remote or cloud
+endpoint pass `--remote`: this box's GPU is not the one serving, so its readings
+would be recorded as the model's and mislead every VRAM and tok/J figure after.
 
     python3 qwen4_bench_suite.py --url http://127.0.0.1:18451/v1 \
         --model qwen4-35b-a3b-1m-q4kxl --suite quick --out out.json
@@ -540,6 +542,8 @@ def main():
     ap.add_argument("--gguf", help="path of the served .gguf, read for quant type and bpw")
     ap.add_argument("--quant", help="weight quant label, e.g. Q1_0_G128 or W4A16")
     ap.add_argument("--bpw", type=float, help="bits per weight, if not read from --gguf")
+    ap.add_argument("--remote", action="store_true",
+                    help="endpoint is not served by this box's GPU: record no GPU telemetry")
     ap.add_argument("--only", default="",
                     help="comma list: decode,needle,tools,rosetta,rosetta_repair,concurrency,conc_sweep")
     a = ap.parse_args()
@@ -555,11 +559,12 @@ def main():
     def on(name):
         return not want or name in want
 
-    results, tel = [], Telemetry().start()
+    results, tel = [], Telemetry()
     def record(fn, *args, **kw):
-        tel.start()
+        if not a.remote:
+            tel.start()
         r = fn(*args, **kw)
-        r["telemetry"] = tel.stop()
+        r["telemetry"] = None if a.remote else tel.stop()
         results.append(r)
         print(json.dumps({k: v for k, v in r.items() if k not in ("rows",)}, default=str)[:400])
         return r
@@ -586,7 +591,7 @@ def main():
         record(t_conc_sweep, a.url, a.model)
 
     out = {"when": time.strftime("%Y-%m-%dT%H:%M:%S"), "url": a.url, "model": a.model,
-           "suite": a.suite, "weights": winfo, "results": results}
+           "suite": a.suite, "gpu_telemetry": "off (remote)" if a.remote else "local", "weights": winfo, "results": results}
     path = a.out or "qwen4-bench-%s.json" % out["when"].replace(":", "")
     with open(path, "w", encoding="utf-8") as f:
         json.dump(out, f, indent=2, default=str)
