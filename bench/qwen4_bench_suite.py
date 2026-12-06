@@ -50,9 +50,12 @@ def chat(url, model, messages, max_tokens=256, temperature=0, timeout=1800, extr
         return {"error": str(e)[:300], "wall": time.time() - t0}
     wall = time.time() - t0
     msg = d["choices"][0]["message"]
-    text = (msg.get("content") or "") + ("\n" + msg["reasoning_content"] if msg.get("reasoning_content") else "")
+    content = msg.get("content") or ""
+    reasoning = msg.get("reasoning_content") or ""
+    text = content if content.strip() else reasoning
     u = d.get("usage") or {}
-    return {"text": text.strip(), "prompt_tokens": u.get("prompt_tokens") or 0,
+    return {"text": text.strip(), "content": content.strip(), "reasoning": reasoning.strip(),
+            "prompt_tokens": u.get("prompt_tokens") or 0,
             "completion_tokens": u.get("completion_tokens") or 0, "wall": wall,
             "tok_s": (u.get("completion_tokens") or 0) / wall if wall else 0.0}
 
@@ -114,12 +117,20 @@ class Telemetry:
 def t_decode(url, model, ctx, out_tokens=256):
     parts = doc_tokens(ctx)
     parts.append("\n\nWrite a compact numbered list of 20 facts about tides.")
-    r = chat(url, model, [{"role": "user", "content": "".join(parts)}], max_tokens=out_tokens)
+    prompt = [{"role": "user", "content": "".join(parts)}]
+    first = chat(url, model, prompt, max_tokens=1)          # prefill only -> TTFT
+    if "error" in first:
+        return {"test": "decode", "ctx_target": ctx, "error": first["error"]}
+    ttft = first["wall"]
+    r = chat(url, model, prompt, max_tokens=out_tokens)
     if "error" in r:
         return {"test": "decode", "ctx_target": ctx, "error": r["error"]}
+    dec = r["completion_tokens"] / max(1e-9, (r["wall"] if r["wall"] <= ttft else r["wall"] - ttft))
     return {"test": "decode", "ctx_target": ctx, "prompt_tokens": r["prompt_tokens"],
-            "completion_tokens": r["completion_tokens"], "wall_s": round(r["wall"], 1),
-            "tok_s": round(r["tok_s"], 1)}
+            "completion_tokens": r["completion_tokens"], "ttft_s": round(ttft, 2),
+            "wall_s": round(r["wall"], 1), "decode_tok_s": round(dec, 1),
+            "prefill_cached": r["wall"] <= ttft,
+            "prefill_tok_s": round(r["prompt_tokens"] / ttft, 0)}
 
 
 def t_needle(url, model, ctx, depth=0.6, key=None, tag="needle"):
@@ -159,19 +170,19 @@ Reply with ONE JSON object and nothing else: {"name": <tool>, "arguments": {...}
 If no tool fits, reply {"name": null, "arguments": {}}."""
 
 TOOL_CASES = [
-    ("Pull up invoice INV-8841.", "find_invoice", {"invoice_id": "INV-8841"}),
+    ("Pull up invoice INV-8841.", "find_invoice", {"invoice_id": "INV-8841"}, ()),
     ("Post $1,250.00 of office rent on 2026-12-01 to account 6100.", "post_journal",
-     {"date": "2026-12-01", "amount": 1250.0, "account": "6100"}),
-    ("Find our documents about the Q3 bank reconciliation.", "search_docs", {"query": "Q3 bank reconciliation"}),
-    ("What invoices do we have for Acme?", None, None),          # no id -> abstain
+     {"date": "2026-12-01", "amount": 1250.0, "account": "6100"}, ()),
+    ("Find our documents about the Q3 bank reconciliation.", "search_docs", {"query": "Q3 bank reconciliation"}, ()),
+    ("What invoices do we have for Acme?", None, None, ("search_docs",)),   # no id -> abstain OR search
     ("Book 400 dollars of fuel on 2026-11-30 to 6200.", "post_journal",
-     {"date": "2026-11-30", "amount": 400.0, "account": "6200"}),
-    ("Show me invoice 2026-0042.", "find_invoice", {"invoice_id": "2026-0042"}),
-    ("Search for the lease agreement.", "search_docs", {"query": "lease agreement"}),
+     {"date": "2026-11-30", "amount": 400.0, "account": "6200"}, ()),
+    ("Show me invoice 2026-0042.", "find_invoice", {"invoice_id": "2026-0042"}, ()),
+    ("Search for the lease agreement.", "search_docs", {"query": "lease agreement"}, ()),
     ("Post a $75.50 software subscription to 6300 dated 2026-12-05.", "post_journal",
-     {"date": "2026-12-05", "amount": 75.5, "account": "6300"}),
-    ("Tell me a joke about accountants.", None, None),            # no tool fits
-    ("Look up invoice A-77 and tell me the total.", "find_invoice", {"invoice_id": "A-77"}),
+     {"date": "2026-12-05", "amount": 75.5, "account": "6300"}, ()),
+    ("Tell me a joke about accountants.", None, None, ()),            # no tool fits
+    ("Look up invoice A-77 and tell me the total.", "find_invoice", {"invoice_id": "A-77"}, ()),
 ]
 
 
@@ -186,14 +197,15 @@ def _json_object(text):
 
 
 def t_tools(url, model):
-    ok, rows = 0, []
-    for prompt, name, args in TOOL_CASES:
+    ok, sem, rows = 0, 0, []
+    for prompt, name, args, alt in TOOL_CASES:
         r = chat(url, model, [{"role": "system", "content": TOOLS}, {"role": "user", "content": prompt}],
-                 max_tokens=160)
+                 max_tokens=400)
         if "error" in r:
             rows.append({"prompt": prompt, "error": r["error"]})
             continue
         obj = _json_object(r["text"])
+        bare_null = r["text"].strip() == "null"
         good = False
         if obj is not None and "name" in obj and "arguments" in obj:
             if name is None:
@@ -203,10 +215,20 @@ def t_tools(url, model):
                 good = all(k in a and (str(a[k]).strip().lower() == str(v).strip().lower()
                                        if not isinstance(v, float) else abs(float(a[k]) - v) < 1e-6)
                            for k, v in args.items())
+        acceptable = good
+        if not acceptable and name is None and bare_null:
+            acceptable = True                      # abstained, just not in the asked shape
+        if not acceptable and name is None and obj and obj.get("name") in alt:
+            acceptable = True                      # a defensible alternative call
+        if not acceptable and obj and obj.get("name") == name:
+            acceptable = True                      # right tool, sloppy args
         ok += good
-        rows.append({"prompt": prompt, "want": name, "got": obj, "ok": good})
-    return {"test": "tools", "cases": len(TOOL_CASES), "passed": ok,
-            "score": "%d/%d" % (ok, len(TOOL_CASES)), "rows": rows}
+        sem += acceptable
+        rows.append({"prompt": prompt, "want": name, "got": obj, "bare_null": bare_null,
+                     "ok": good, "acceptable": acceptable})
+    return {"test": "tools", "cases": len(TOOL_CASES), "passed": ok, "acceptable": sem,
+            "score": "%d/%d" % (ok, len(TOOL_CASES)), "semantic_score": "%d/%d" % (sem, len(TOOL_CASES)),
+            "rows": rows}
 
 
 ROSETTA_SPEC = """Rosetta v2 envelope, EXACTLY these 7 root fields and no others:
@@ -217,7 +239,8 @@ ROSETTA_SPEC = """Rosetta v2 envelope, EXACTLY these 7 root fields and no others
 claim payload has EXACTLY: summary (nonempty string <=2048 bytes), artifact
 check payload has EXACTLY: claim_id, artifact, outcome ("passed"|"failed"|"incomplete"), evidence
 artifact and evidence are EXACTLY: {"ref": string, "sha256": 64 lowercase hex, "bytes": integer}
-Reply with ONE JSON object and nothing else. No markdown fences, no commentary."""
+Reply with ONE JSON object and nothing else. No markdown fences, no commentary, no
+reasoning or prose before or after the object."""
 
 
 def _rosetta_validate(mod, text):
@@ -247,12 +270,13 @@ def t_rosetta(url, model, mod):
     ]
     rows, ok = [], 0
     for kind, prompt in cases:
-        r = chat(url, model, [{"role": "system", "content": ROSETTA_SPEC}, {"role": "user", "content": prompt}],
-                 max_tokens=700)
+        r = chat(url, model, [{"role": "system", "content": ROSETTA_SPEC},
+                              {"role": "user", "content": prompt}],
+                 max_tokens=2500)
         if "error" in r:
             rows.append({"kind": kind, "error": r["error"]})
             continue
-        ev, err = _rosetta_validate(mod, r["text"])
+        ev, err = _rosetta_validate(mod, r["content"] or r["text"])
         good = ev is not None and ev.get("kind") == kind
         ok += good
         rows.append({"kind": kind, "valid": good, "error": err,

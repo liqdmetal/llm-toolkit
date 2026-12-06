@@ -1,0 +1,408 @@
+{
+  "when": "2026-12-05T22:34:44",
+  "url": "http://127.0.0.1:18451/v1",
+  "model": "qwen4-35b-a3b-1m-q4kxl",
+  "suite": "quick",
+  "results": [
+    {
+      "test": "decode",
+      "ctx_target": 2048,
+      "prompt_tokens": 1487,
+      "completion_tokens": 256,
+      "wall_s": 1.3,
+      "tok_s": 195.3,
+      "telemetry": {
+        "gpu_util": {
+          "avg": 52.7,
+          "max": 86.0
+        },
+        "mem_mib": {
+          "avg": 31349.0,
+          "max": 31349.0
+        },
+        "power_w": {
+          "avg": 94.5,
+          "max": 104.5
+        },
+        "temp_c": {
+          "avg": 56.3,
+          "max": 59.0
+        },
+        "sm_mhz": {
+          "avg": 2739.7,
+          "max": 2887.0
+        },
+        "samples": 6
+      }
+    },
+    {
+      "test": "decode",
+      "ctx_target": 32768,
+      "prompt_tokens": 10680,
+      "completion_tokens": 256,
+      "wall_s": 2.7,
+      "tok_s": 96.0,
+      "telemetry": {
+        "gpu_util": {
+          "avg": 93.5,
+          "max": 99.0
+        },
+        "mem_mib": {
+          "avg": 31349.0,
+          "max": 31349.0
+        },
+        "power_w": {
+          "avg": 375.1,
+          "max": 454.2
+        },
+        "temp_c": {
+          "avg": 62.7,
+          "max": 64.0
+        },
+        "sm_mhz": {
+          "avg": 2873.5,
+          "max": 2880.0
+        },
+        "samples": 6
+      }
+    },
+    {
+      "test": "decode",
+      "ctx_target": 131072,
+      "prompt_tokens": 42696,
+      "completion_tokens": 256,
+      "wall_s": 8.3,
+      "tok_s": 31.0,
+      "telemetry": {
+        "gpu_util": {
+          "avg": 97.4,
+          "max": 99.0
+        },
+        "mem_mib": {
+          "avg": 31349.0,
+          "max": 31349.0
+        },
+        "power_w": {
+          "avg": 443.8,
+          "max": 462.8
+        },
+        "temp_c": {
+          "avg": 65.0,
+          "max": 66.0
+        },
+        "sm_mhz": {
+          "avg": 2872.1,
+          "max": 2887.0
+        },
+        "samples": 17
+      }
+    },
+    {
+      "test": "decode",
+      "ctx_target": 262144,
+      "prompt_tokens": 85384,
+      "completion_tokens": 256,
+      "wall_s": 10.9,
+      "tok_s": 23.6,
+      "telemetry": {
+        "gpu_util": {
+          "avg": 98.7,
+          "max": 99.0
+        },
+        "mem_mib": {
+          "avg": 31349.0,
+          "max": 31349.0
+        },
+        "power_w": {
+          "avg": 436.6,
+          "max": 455.1
+        },
+        "temp_c": {
+          "avg": 66.3,
+          "max": 68.0
+        },
+        "sm_mhz": {
+          "avg": 2870.0,
+          "max": 2872.0
+        },
+        "samples": 22
+      }
+    },
+    {
+      "test": "needle",
+      "ctx_target": 131072,
+      "prompt_tokens": 42692,
+      "depth": 0.6,
+      "hit": true,
+      "ttft_s": 0.0,
+      "wall_s": 5.0,
+      "answer": "**ZQ-6134-MARLIN** The passkey is ZQ-6134-MARLIN.",
+      "telemetry": {
+        "gpu_util": {
+          "avg": 95.2,
+          "max": 99.0
+        },
+        "mem_mib": {
+          "avg": 31349.0,
+          "max": 31349.0
+        },
+        "power_w": {
+          "avg": 440.8,
+          "max": 464.8
+        },
+        "temp_c": {
+          "avg": 66.9,
+          "max": 68.0
+        },
+        "sm_mhz": {
+          "avg": 2871.3,
+          "max": 2880.0
+        },
+        "samples": 10
+      }
+    },
+    {
+      "test": "multineedle",
+      "prompt_tokens": 65087,
+      "needles": 6,
+      "found": 6,
+      "score": "6/6",
+      "wall_s": 13.1,
+      "answer": "MN-00-DELTA | MN-01-FOX | MN-02-EAGLE | MN-03-ALPHA | MN-04-EAGLE | MN-05-BRAVO | The records: bay 1 MN-00-DELTA, bay 2 MN-01-FOX, bay 3 MN-02-EAGLE, bay 4 MN-03-ALPHA, bay",
+      "telemetry": {
+        "gpu_util": {
+          "avg": 97.5,
+          "max": 99.0
+        },
+        "mem_mib": {
+          "avg": 31349.0,
+          "max": 31349.0
+        },
+        "power_w": {
+          "avg": 435.7,
+          "max": 452.2
+        },
+        "temp_c": {
+          "avg": 67.5,
+          "max": 69.0
+        },
+        "sm_mhz": {
+          "avg": 2872.3,
+          "max": 2880.0
+        },
+        "samples": 26
+      }
+    },
+    {
+      "test": "tools",
+      "cases": 10,
+      "passed": 6,
+      "score": "6/10",
+      "rows": [
+        {
+          "prompt": "Pull up invoice INV-8841.",
+          "want": "find_invoice",
+          "got": {
+            "name": "find_invoice",
+            "arguments": {
+              "invoice_id": "INV-8841"
+            }
+          },
+          "ok": true
+        },
+        {
+          "prompt": "Post $1,250.00 of office rent on 2026-12-01 to account 6100.",
+          "want": "post_journal",
+          "got": {
+            "name": "post_journal",
+            "arguments": {
+              "date": "2026-12-01",
+              "amount": 1250.0,
+              "account": "6100"
+            }
+          },
+          "ok": true
+        },
+        {
+          "prompt": "Find our documents about the Q3 bank reconciliation.",
+          "want": "search_docs",
+          "got": {
+            "name": "search_docs",
+            "arguments": {
+              "query": "Q3 bank reconciliation"
+            }
+          },
+          "ok": true
+        },
+        {
+          "prompt": "What invoices do we have for Acme?",
+          "want": null,
+          "got": {
+            "name": "search_docs",
+            "arguments": {
+              "query": "Acme invoices"
+            }
+          },
+          "ok": false
+        },
+        {
+          "prompt": "Book 400 dollars of fuel on 2026-11-30 to 6200.",
+          "want": "post_journal",
+          "got": null,
+          "ok": false
+        },
+        {
+          "prompt": "Show me invoice 2026-0042.",
+          "want": "find_invoice",
+          "got": {
+            "name": "find_invoice",
+            "arguments": {
+              "invoice_id": "2026-0042"
+            }
+          },
+          "ok": true
+        },
+        {
+          "prompt": "Search for the lease agreement.",
+          "want": "search_docs",
+          "got": {
+            "name": "search_docs",
+            "arguments": {
+              "query": "lease agreement"
+            }
+          },
+          "ok": true
+        },
+        {
+          "prompt": "Post a $75.50 software subscription to 6300 dated 2026-12-05.",
+          "want": "post_journal",
+          "got": null,
+          "ok": false
+        },
+        {
+          "prompt": "Tell me a joke about accountants.",
+          "want": null,
+          "got": null,
+          "ok": false
+        },
+        {
+          "prompt": "Look up invoice A-77 and tell me the total.",
+          "want": "find_invoice",
+          "got": {
+            "name": "find_invoice",
+            "arguments": {
+              "invoice_id": "A-77"
+            }
+          },
+          "ok": true
+        }
+      ],
+      "telemetry": {
+        "gpu_util": {
+          "avg": 92.6,
+          "max": 99.0
+        },
+        "mem_mib": {
+          "avg": 31349.0,
+          "max": 31349.0
+        },
+        "power_w": {
+          "avg": 372.5,
+          "max": 402.2
+        },
+        "temp_c": {
+          "avg": 64.1,
+          "max": 68.0
+        },
+        "sm_mhz": {
+          "avg": 2871.3,
+          "max": 2895.0
+        },
+        "samples": 7
+      }
+    },
+    {
+      "test": "rosetta",
+      "cases": 3,
+      "valid": 0,
+      "score": "0/3",
+      "rows": [
+        {
+          "kind": "claim",
+          "valid": false,
+          "error": "no JSON object in the reply",
+          "reply": "Build the envelope with exactly 7 root fields.  event_id \"e-1\", task_id \"t-1\", attempt_id \"a-1\", producer \"qwen4-5090\", kind \"claim\", payload with summary and artifact.  sha256 must be 64 lowercase hex \u2014 given string: \"9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c\" \u2014 count: let's count. \"9f2c\" repeated... The string: 9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f"
+        },
+        {
+          "kind": "check",
+          "valid": false,
+          "error": "unterminated JSON string or container",
+          "reply": "{\"rosetta\": 2, \"event_id\": \"e-2\", \"task_id\": \"t-1\", \"attempt_id\": \"a-1\", \"producer\": \"qwen4-5090\", \"kind\": \"check\", \"payload\": {\"claim_id\": \"e-1\", \"artifact\": {\"ref\": \"docs/qwen4-labstack.md\", \"sha256\": \"9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c\", \"bytes\": 5412}, \"outcome\": \"passed\", \"evidence\": {\"ref\": \"logs/gates.txt\", \"sha256\": \"9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2"
+        },
+        {
+          "kind": "claim",
+          "valid": false,
+          "error": "invalid UTF-8, JSON, or JSON nesting",
+          "reply": "{\"rosetta\": 2, \"event_id\": \"e-3\", \"task_id\": \"t-2\", \"attempt_id\": \"a-2\", \"producer\": \"qwen4-5090\", \"kind\": \"claim\", \"payload\": {\"summary\": \"Claim report artifact out/report.md (12 bytes) for verification\", \"artifact\": {\"ref\": \"out/report.md\", \"sha256\": \"9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c\", \"bytes\": 12}}} The envelope: root fields exactly 7: rosetta, event_id, task_id,"
+        }
+      ],
+      "telemetry": {
+        "gpu_util": {
+          "avg": 93.1,
+          "max": 100.0
+        },
+        "mem_mib": {
+          "avg": 31349.0,
+          "max": 31349.0
+        },
+        "power_w": {
+          "avg": 436.4,
+          "max": 491.4
+        },
+        "temp_c": {
+          "avg": 66.7,
+          "max": 68.0
+        },
+        "sm_mhz": {
+          "avg": 2854.9,
+          "max": 2865.0
+        },
+        "samples": 9
+      }
+    },
+    {
+      "test": "concurrency",
+      "streams": 2,
+      "completion_tokens": 512,
+      "wall_s": 1.3,
+      "aggregate_tok_s": 400.7,
+      "per_stream": [
+        385.3,
+        200.4
+      ],
+      "telemetry": {
+        "gpu_util": {
+          "avg": 97.7,
+          "max": 100.0
+        },
+        "mem_mib": {
+          "avg": 31349.0,
+          "max": 31349.0
+        },
+        "power_w": {
+          "avg": 464.4,
+          "max": 480.1
+        },
+        "temp_c": {
+          "avg": 67.7,
+          "max": 68.0
+        },
+        "sm_mhz": {
+          "avg": 2850.0,
+          "max": 2850.0
+        },
+        "samples": 3
+      }
+    }
+  ]
+}
