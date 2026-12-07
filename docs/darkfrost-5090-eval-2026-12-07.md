@@ -229,6 +229,72 @@ config was restored unchanged.
 first runs were not affected. This looks like a warm-up stall after restart, not a setting effect;
 it has not been chased down. Raw log: `bench/2026-12-07-5090-darkfrost-spec-sweep.log`.
 
+## Drafter and cache candidates, all tested (2026-12-07)
+
+Two workloads per point (`bench/tuning/mtp_ab.py`): the general one from the MTP A/B (16
+requests), and a copy-heavy "edit" one (rewrite a ~90-line file with one small change, 8
+requests), which is what code edits and tool-call arguments look like. One restart per point.
+
+**5090** (baseline: general 515 tok/s, edit 871):
+
+| change | general tok/s | edit tok/s | verdict |
+|---|---:|---:|---|
+| `--mtp-draft-vocab draft_vocab_en.bin` | 562 / 559 | 947 | **kept** |
+| `--mtp-draft-vocab draft_vocab.bin` (adds CJK) | 379* / 552 | 929 | English subset is faster |
+| `--lookup-chain 4` | 515 / 520 | 1,004 | **kept** |
+| `--lookup-max-t 16` | 512 / 513 | 989 | **kept** |
+| `--lookup-long-match 8` | 514 / 518 | 866 | no gain |
+| **all three kept flags together** | **573 / 571** | **1,052** | **live** |
+| ... with `--mtp-q4 proj` (full-precision head) | 552 / 579 | 1,045 | no gain, +50 MiB |
+| ... with `--lookup-chain 6` | 561 / 567 | 954 | worse than 4 |
+| ... drafter rebuilt from the standalone Q8_0 head, Q4 experts | 573 / 572 | 1,049 | same |
+| ... Q8_0 drafter experts | 558 / 563 | 1,044 | no gain, +430 MiB |
+| ... Q8_0 experts, no `--mtp-q4` | 558 / 567 | 1,035 | no gain |
+
+Net on the 5090: **general +11%, copy-heavy edits +21%**, VRAM +130 MiB. Until now the lane ran
+with no draft-vocabulary file, so the draft head scored all tokens; the log line
+`--mtp-q4 head/all has no effect` was the tell. The English subset is 40,525 tokens. The
+trade: output in other scripts (Chinese, Russian, Arabic) gets few drafts, so it decodes
+slower. It is still verified token by token, so it is never wrong because of this.
+
+After the switch: 42.7k needle hit, multi-needle 6/6, native tools 24/30 (30/30 acceptable),
+backoff 3/3, HumanEval greedy 157/164. Greedy text is not bit-stable across drafter settings:
+105 of 164 HumanEval completions are identical to the earlier greedy run, the rest differ in
+wording, and the score is within one problem (156 before). Rollback:
+`strata-1m-darkfrost.json.bak-pre-draftcombo-20261207`.
+
+**KV residency** (5090, on the kept flags; cold decode at depth, `bench/tuning/ctx_decode.py`):
+
+| `--kv-resident` | decode @33k | @131k | @262k | VRAM |
+|---|---:|---:|---:|---:|
+| **1,048,576 (all in VRAM, live)** | 453 | 376 | 327 | 29,165 MiB |
+| 786,432 | 419 | 372 | 339 | 27,747 MiB |
+| 524,288 | 313 | 316 | 300 | 26,303 MiB |
+
+Full residency is best or equal. Streaming part of the cache frees VRAM, but every expert slot
+is already resident (10,240), so there is nothing to spend it on. Unchanged.
+
+**3090** (baseline: general 282 tok/s, edit 443; its build already uses 16-token lookup windows):
+
+| change | general tok/s | edit tok/s | verdict |
+|---|---:|---:|---|
+| `--mtp-draft-vocab draft_vocab_en.bin` | 272 / 296, 102* / 297, 284 | 615, 738, 716, 693, 732 | **live** |
+| ... with `--lookup-chain 4` | 280 / 302, 188* / 298 | 318, 414 | slower on edits; left off |
+
+Net on the 3090: **copy-heavy edits +60%**, general unchanged. Lookup chaining helps the 5090
+and hurts the 3090, so it is per-card, not a default. After the switch: native tools 23/30,
+backoff 3/3, 100k needle hit. Rollback: `strata-3090-darkfrost.json.bak-pre-flag-sweep-20261207`.
+
+\* First run after a restart. These stall on some restarts and not others (the median stays
+normal while the pooled rate halves). A throwaway request before measuring did not prevent it.
+It affects the first minute after a restart, not steady state, and is still unexplained.
+
+**Checked and closed:**
+- PCIe: the 5090 runs gen 4 x16 under load. The "gen 1" in `/metrics` is idle power saving.
+  `lspci` shows the card can do gen 5 (32 GT/s) and the link is "downgraded" to 16 GT/s, so the
+  slot or a BIOS setting caps it. Not software.
+- The 3090's 20 tok/s decode at 85k did not reproduce: 230 / 223 / 224 tok/s on three idle runs.
+
 ## Temperature 0.8 vs greedy: same scores, different misses (2026-12-07)
 
 Blackfrost-AI recommends temperature 0.7-0.9. Sampling is random, so each benchmark ran once

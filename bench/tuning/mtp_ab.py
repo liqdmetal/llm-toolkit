@@ -20,12 +20,30 @@ PROMPTS = [
 ]
 
 
+# Copy-heavy workload: rewrite this script with one small change. Most of the output repeats
+# the prompt, which is what code edits and tool-call arguments look like (AB_WORKLOAD=edit).
+EDITS = [
+    "rename the function `chat` to `send_chat` everywhere",
+    "change the default max_tokens from 384 to 512",
+    "add a module-level constant TIMEOUT = 600 and use it in both urlopen calls",
+    "rename the variable `mine` to `kept` everywhere",
+]
+
+
+def workload():
+    if __import__("os").environ.get("AB_WORKLOAD", "general") != "edit":
+        return PROMPTS, 384
+    src = open(__file__, encoding="utf-8").read()
+    return ["Here is a Python file.\n\n```python\n%s```\n\nRewrite the whole file with this change: %s. "
+            "Output only the complete file in one code block." % (src, e) for e in EDITS], 1800
+
+
 def get(path):
     return json.load(urllib.request.urlopen(URL + path, timeout=30))
 
 
-def chat(prompt):
-    body = {"model": MODEL, "max_tokens": 384, "temperature": float(__import__("os").environ.get("AB_TEMP", "0")),
+def chat(prompt, max_tokens=384):
+    body = {"model": MODEL, "max_tokens": max_tokens, "temperature": float(__import__("os").environ.get("AB_TEMP", "0")),
             "chat_template_kwargs": {"enable_thinking": False},
             "messages": [{"role": "user", "content": f"[ab {uuid.uuid4().hex[:8]}]\n{prompt}"}]}
     req = urllib.request.Request(URL + "/v1/chat/completions", json.dumps(body).encode(),
@@ -37,9 +55,10 @@ def main():
     label = sys.argv[1]
     rounds = int(sys.argv[2]) if len(sys.argv) > 2 else 2
     mine, foreign = [], 0
+    prompts, mt = workload()
     for _ in range(rounds):
-        for p in PROMPTS:
-            d = chat(p)
+        for p in prompts:
+            d = chat(p, mt)
             r = get("/metrics")["requests"][0]
             if r["output_tokens"] != d["usage"]["completion_tokens"]:
                 foreign += 1
@@ -47,6 +66,8 @@ def main():
             mine.append(r)
     st = get("/metrics")
     extra = foreign
+    lk_off = sum(r["drafts_by_kind"]["lookup"]["offered"] for r in mine)
+    lk_acc = sum(r["drafts_by_kind"]["lookup"]["accepted"] for r in mine)
     off = sum(r["drafts_by_kind"]["mtp"]["offered"] for r in mine)
     acc = sum(r["drafts_by_kind"]["mtp"]["accepted"] for r in mine)
     toks = sum(r["output_tokens"] for r in mine)
@@ -55,6 +76,7 @@ def main():
     out = {"label": label, "requests": len(mine), "foreign_requests": extra,
            "mtp_offered": off, "mtp_accepted": acc,
            "mtp_accept_rate": round(acc / off, 4) if off else None,
+           "lookup_offered": lk_off, "lookup_accepted": lk_acc,
            "output_tokens": toks, "decode_tok_s_pooled": round(toks / (dms / 1000), 1),
            "decode_tok_s_median": rates[len(rates) // 2],
            "vram_mib": round(st["hardware"]["gpu_mem_used"] / 2**20)}
