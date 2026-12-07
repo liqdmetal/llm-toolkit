@@ -35,6 +35,7 @@ import urllib.request
 
 FILLER = ("The tide tables for the outer harbour were revised again this season, and the "
           "harbourmaster noted that the dredging schedule would shift by two weeks. ")
+FILLER_TOKENS = 29   # measured: one FILLER block on the Qwen4 tokenizer
 
 
 # ---------------------------------------------------------------- transport
@@ -73,10 +74,15 @@ def chat(url, model, messages, max_tokens=256, temperature=0, timeout=1800, extr
 
 
 def doc_tokens(target_tokens):
-    """Filler sized to roughly `target_tokens`; the server's usage is the truth."""
-    per = len(FILLER) / 16.0          # ~16 chars/token for this text
-    n = max(50, int(target_tokens / per * 16 / len(FILLER) * 1.0))
-    return [FILLER] * n
+    """Filler sized to roughly `target_tokens`; the server's usage is the truth.
+
+    One FILLER block is ~29 tokens on the Qwen4 tokenizer (1471 blocks -> 42,692
+    prompt tokens on 2026-12-07). The old formula assumed 16 chars/token squared
+    and landed at ~1/3 of target: "128k" runs were really 42.7k and the deep
+    "900k" needle was 293k. Results before this fix are labelled by ctx_target
+    but should be read by prompt_tokens.
+    """
+    return [FILLER] * max(1, round(target_tokens / FILLER_TOKENS))
 
 
 # ---------------------------------------------------------------- telemetry

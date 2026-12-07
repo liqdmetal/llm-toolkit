@@ -15,6 +15,7 @@ three numbers that first came out wrong. Supersedes the 5090 column of
 | Window | 1,048,576, KV q4_0, all of it resident |
 | Speculative decoding | MTP, `--spec 4`. A request that names no sampling runs greedy so the MTP drafts stay valid |
 | Conversation cache | 2 GiB, parks prompts of 2,048+ tokens, stops parking when free RAM is under 1,536 MiB |
+| Prefill | `--prefill auto` (chunks up to 32,768) since 2026-12-07; it was 512. See *Fix applied: prefill auto* |
 | Vision | `strata-vision` on CPU with Dark-Frost's own mmproj, image output clamped to 1,024 tokens |
 | Supervisor | `strata-qwen4-1m.service`, enabled, Restart=on-failure after 15 s. The drop-in `upstream.conf` sets `ExecStart` to `start_darkfrost.sh` and names the line to change to roll back to Smaug |
 | Sampler preset | off by default. `toggle_sampler.sh on\|off\|status` sets DavidAU's temp 0.7, top_p 0.95, top_k 64, min_p 0.05. Turning it on stops MTP from helping any request that doesn't send its own sampling |
@@ -33,7 +34,7 @@ later run shared the lane with a bot, and its rate rows were discarded (see belo
 | decode @85.4k | 311 | 330 |
 | aggregate peak, 1–8 streams | 424 | 429 |
 | needle @42.7k / multi-needle @65k | pass / 6/6 | pass / 6/6 |
-| needle @943,579 tokens (55% depth) | — | pass, 251 s, 3,758 tok/s prefill |
+| needle @943,579 tokens (55% depth) | — | pass; 143 s, 6,588 tok/s prefill with `--prefill auto` (251 s, 3,758 at 512) |
 | lost in the middle, 245k, 5 depths | — | 5/5 |
 | tools, prompted JSON (strict / acceptable) | 27/30 | 26/30 / 27/30 |
 | tools, native parser | 14/30 | 16/30 / 21/30 |
@@ -124,6 +125,25 @@ This fixes items 1 and 2 under "What is wrong with it" for clients that use nati
 tools. An agent loop should still enforce `retry_after` itself: the rule makes the
 model wait, but it can't guarantee that it will.
 
+## Fix applied: prefill auto (2026-12-07)
+
+The lane chunked prefill at 512 tokens. Upstream Strata's `--prefill auto` allows
+chunks up to 32,768 on NVIDIA. A/B on the idle 5090, cold prompts (each one opens with
+a unique run tag, so nothing comes from the conversation cache), same harness, one
+restart between arms:
+
+| prompt | TTFT @512 | TTFT @auto | prefill tok/s |
+|---:|---:|---:|---:|
+| 10.7k | 1.46 s | 0.86 s | 7.4k → 12.4k |
+| 42.7k | 5.66 s | 3.04 s | 7.6k → 14.0k |
+| 85.4k | 11.38 s | 6.02 s | 7.5k → 14.2k |
+| 943.6k needle | 251 s | 143 s | 3.8k → 6.6k |
+
+Decode was within noise, all 10,240 expert-cache slots stayed resident, and VRAM peaked at
+28,621 MiB on both arms. On `auto`, needles at 42.7k, 170.7k, 293k and 943.6k were all
+exact, and multi-needle was 6/6. Roll back by restoring
+`strata-1m-darkfrost.json.bak-pre-prefill-ab-20261207` and restarting the unit.
+
 ## Numbers that first came out wrong
 
 | first reported | corrected | cause |
@@ -136,6 +156,13 @@ model wait, but it can't guarantee that it will.
 
 `bench/qwen4-bench-method.md` §3 items 6–9 cover each of these, and
 `tests/test_bench_darkfrost_lessons.py` guards against the first three coming back.
+
+## Harness fix: filler sizing
+
+`doc_tokens()` undershot by about 3×: a "131,072" target was 42.7k tokens, and the deep
+suite's "900k" needle was 293k. One filler block measures 29 tokens, and the suite now
+sizes by that, so context targets mean what they say. Rows in this doc, and in earlier
+result files, are labelled by the real `prompt_tokens`; read those, not `ctx_target`.
 
 ## Reproduce
 

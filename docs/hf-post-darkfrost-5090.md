@@ -29,11 +29,12 @@ numbers for this combination anywhere, so here is what it measures.
 
 | test | result |
 |---|---|
-| single needle at 943,579 tokens (90% of the window), 55% depth | exact, 251 s, ~3,758 tok/s prefill |
+| single needle at 943,579 tokens (90% of the window), 55% depth | exact, 143 s, ~6,588 tok/s prefill (`--prefill auto`; 251 s at 512) |
 | lost in the middle, 245k tokens, depths 5/25/50/75/95% | 5/5 |
 | 12 codes scattered through 308,534 tokens, "list them all" | 10/12 |
 | the same 12, grep for the pattern first, then send only the shortlist | 12/12, 1.2 s, 5,365 tokens |
-| cold prefill | 5.9k tok/s @ 57k · 5.7k @ 219k · 4.2k @ 539k |
+| cold prefill, `--prefill auto` | 12.4k tok/s @ 10.7k · 14.0k @ 42.7k · 14.2k @ 85.4k · 6.6k @ 944k |
+| cold prefill, chunk 512 (before) | 5.9k tok/s @ 57k · 5.7k @ 219k · 4.2k @ 539k |
 | decode @ 539k | 236 tok/s |
 
 The aggregation rows are the honest caveat. Finding one fact at a million tokens works, but collecting a dozen

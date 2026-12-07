@@ -159,3 +159,10 @@ def test_fetching_the_invoice_before_searching_its_vendor_is_acceptable():
     calls = [{"name": "find_invoice", "arguments": {"invoice_id": "INV-2"}}]
     strict, ok = B._score_case(expect, args, alt, calls, "")
     assert ok and not strict
+
+
+def test_doc_tokens_hits_target():
+    # 1471 blocks measured 42,692 prompt tokens; targets must now land within 2%.
+    for target in (2048, 131072, 900000):
+        est = len(B.doc_tokens(target)) * B.FILLER_TOKENS
+        assert abs(est - target) / target < 0.02
