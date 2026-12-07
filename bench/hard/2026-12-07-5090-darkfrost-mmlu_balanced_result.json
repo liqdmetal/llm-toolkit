@@ -1,0 +1,1747 @@
+{
+ "n": 280,
+ "correct": 210,
+ "by_cat": {
+  "biology": [
+   18,
+   20
+  ],
+  "business": [
+   15,
+   20
+  ],
+  "chemistry": [
+   16,
+   20
+  ],
+  "computer science": [
+   16,
+   20
+  ],
+  "economics": [
+   18,
+   20
+  ],
+  "engineering": [
+   16,
+   20
+  ],
+  "health": [
+   15,
+   20
+  ],
+  "history": [
+   10,
+   20
+  ],
+  "law": [
+   8,
+   20
+  ],
+  "math": [
+   16,
+   20
+  ],
+  "philosophy": [
+   14,
+   20
+  ],
+  "physics": [
+   20,
+   20
+  ],
+  "psychology": [
+   14,
+   20
+  ],
+  "other": [
+   14,
+   20
+  ]
+ },
+ "bad_format": 11,
+ "rows": [
+  {
+   "cat": "biology",
+   "want": "B",
+   "got": "B",
+   "ok": true
+  },
+  {
+   "cat": "biology",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "biology",
+   "want": "C",
+   "got": "C",
+   "ok": true
+  },
+  {
+   "cat": "biology",
+   "want": "I",
+   "got": "C",
+   "ok": false
+  },
+  {
+   "cat": "biology",
+   "want": "C",
+   "got": "C",
+   "ok": true
+  },
+  {
+   "cat": "biology",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "biology",
+   "want": "F",
+   "got": "F",
+   "ok": true
+  },
+  {
+   "cat": "biology",
+   "want": "F",
+   "got": "F",
+   "ok": true
+  },
+  {
+   "cat": "biology",
+   "want": "H",
+   "got": "H",
+   "ok": true
+  },
+  {
+   "cat": "biology",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "biology",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "biology",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "biology",
+   "want": "G",
+   "got": "G",
+   "ok": true
+  },
+  {
+   "cat": "biology",
+   "want": "E",
+   "got": "E",
+   "ok": true
+  },
+  {
+   "cat": "biology",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "biology",
+   "want": "C",
+   "got": "C",
+   "ok": true
+  },
+  {
+   "cat": "biology",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "biology",
+   "want": "I",
+   "got": "A",
+   "ok": false
+  },
+  {
+   "cat": "biology",
+   "want": "J",
+   "got": "J",
+   "ok": true
+  },
+  {
+   "cat": "biology",
+   "want": "F",
+   "got": "F",
+   "ok": true
+  },
+  {
+   "cat": "business",
+   "want": "I",
+   "got": "I",
+   "ok": true
+  },
+  {
+   "cat": "business",
+   "want": "F",
+   "got": "F",
+   "ok": true
+  },
+  {
+   "cat": "business",
+   "want": "J",
+   "got": "G",
+   "ok": false
+  },
+  {
+   "cat": "business",
+   "want": "C",
+   "got": "H",
+   "ok": false
+  },
+  {
+   "cat": "business",
+   "want": "G",
+   "got": "G",
+   "ok": true
+  },
+  {
+   "cat": "business",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "business",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "business",
+   "want": "J",
+   "got": "J",
+   "ok": true
+  },
+  {
+   "cat": "business",
+   "want": "E",
+   "got": "E",
+   "ok": true
+  },
+  {
+   "cat": "business",
+   "want": "F",
+   "got": "F",
+   "ok": true
+  },
+  {
+   "cat": "business",
+   "want": "E",
+   "got": "E",
+   "ok": true
+  },
+  {
+   "cat": "business",
+   "want": "G",
+   "got": "C",
+   "ok": false
+  },
+  {
+   "cat": "business",
+   "want": "J",
+   "got": "J",
+   "ok": true
+  },
+  {
+   "cat": "business",
+   "want": "D",
+   "got": "C",
+   "ok": false
+  },
+  {
+   "cat": "business",
+   "want": "F",
+   "got": "F",
+   "ok": true
+  },
+  {
+   "cat": "business",
+   "want": "J",
+   "got": "J",
+   "ok": true
+  },
+  {
+   "cat": "business",
+   "want": "F",
+   "got": "J",
+   "ok": false
+  },
+  {
+   "cat": "business",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "business",
+   "want": "B",
+   "got": "B",
+   "ok": true
+  },
+  {
+   "cat": "business",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "chemistry",
+   "want": "C",
+   "got": "C",
+   "ok": true
+  },
+  {
+   "cat": "chemistry",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "chemistry",
+   "want": "B",
+   "got": "B",
+   "ok": true
+  },
+  {
+   "cat": "chemistry",
+   "want": "J",
+   "got": "J",
+   "ok": true
+  },
+  {
+   "cat": "chemistry",
+   "want": "E",
+   "got": "E",
+   "ok": true
+  },
+  {
+   "cat": "chemistry",
+   "want": "B",
+   "got": "D",
+   "ok": false
+  },
+  {
+   "cat": "chemistry",
+   "want": "A",
+   "got": "F",
+   "ok": false
+  },
+  {
+   "cat": "chemistry",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "chemistry",
+   "want": "I",
+   "got": "I",
+   "ok": true
+  },
+  {
+   "cat": "chemistry",
+   "want": "E",
+   "got": "E",
+   "ok": true
+  },
+  {
+   "cat": "chemistry",
+   "want": "J",
+   "got": "J",
+   "ok": true
+  },
+  {
+   "cat": "chemistry",
+   "want": "I",
+   "got": "I",
+   "ok": true
+  },
+  {
+   "cat": "chemistry",
+   "want": "C",
+   "got": "D",
+   "ok": false
+  },
+  {
+   "cat": "chemistry",
+   "want": "B",
+   "got": "B",
+   "ok": true
+  },
+  {
+   "cat": "chemistry",
+   "want": "B",
+   "got": "B",
+   "ok": true
+  },
+  {
+   "cat": "chemistry",
+   "want": "C",
+   "got": "C",
+   "ok": true
+  },
+  {
+   "cat": "chemistry",
+   "want": "A",
+   "got": null,
+   "ok": false
+  },
+  {
+   "cat": "chemistry",
+   "want": "G",
+   "got": "G",
+   "ok": true
+  },
+  {
+   "cat": "chemistry",
+   "want": "I",
+   "got": "I",
+   "ok": true
+  },
+  {
+   "cat": "chemistry",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "computer science",
+   "want": "B",
+   "got": "B",
+   "ok": true
+  },
+  {
+   "cat": "computer science",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "computer science",
+   "want": "A",
+   "got": "C",
+   "ok": false
+  },
+  {
+   "cat": "computer science",
+   "want": "F",
+   "got": "F",
+   "ok": true
+  },
+  {
+   "cat": "computer science",
+   "want": "C",
+   "got": "C",
+   "ok": true
+  },
+  {
+   "cat": "computer science",
+   "want": "G",
+   "got": "G",
+   "ok": true
+  },
+  {
+   "cat": "computer science",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "computer science",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "computer science",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "computer science",
+   "want": "J",
+   "got": "F",
+   "ok": false
+  },
+  {
+   "cat": "computer science",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "computer science",
+   "want": "F",
+   "got": "F",
+   "ok": true
+  },
+  {
+   "cat": "computer science",
+   "want": "H",
+   "got": "H",
+   "ok": true
+  },
+  {
+   "cat": "computer science",
+   "want": "B",
+   "got": "B",
+   "ok": true
+  },
+  {
+   "cat": "computer science",
+   "want": "B",
+   "got": "B",
+   "ok": true
+  },
+  {
+   "cat": "computer science",
+   "want": "E",
+   "got": "E",
+   "ok": true
+  },
+  {
+   "cat": "computer science",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "computer science",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "computer science",
+   "want": "I",
+   "got": null,
+   "ok": false
+  },
+  {
+   "cat": "computer science",
+   "want": "B",
+   "got": null,
+   "ok": false
+  },
+  {
+   "cat": "economics",
+   "want": "G",
+   "got": "G",
+   "ok": true
+  },
+  {
+   "cat": "economics",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "economics",
+   "want": "B",
+   "got": "B",
+   "ok": true
+  },
+  {
+   "cat": "economics",
+   "want": "I",
+   "got": "I",
+   "ok": true
+  },
+  {
+   "cat": "economics",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "economics",
+   "want": "F",
+   "got": "F",
+   "ok": true
+  },
+  {
+   "cat": "economics",
+   "want": "B",
+   "got": "B",
+   "ok": true
+  },
+  {
+   "cat": "economics",
+   "want": "B",
+   "got": "B",
+   "ok": true
+  },
+  {
+   "cat": "economics",
+   "want": "I",
+   "got": "I",
+   "ok": true
+  },
+  {
+   "cat": "economics",
+   "want": "E",
+   "got": "E",
+   "ok": true
+  },
+  {
+   "cat": "economics",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "economics",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "economics",
+   "want": "D",
+   "got": "B",
+   "ok": false
+  },
+  {
+   "cat": "economics",
+   "want": "G",
+   "got": "G",
+   "ok": true
+  },
+  {
+   "cat": "economics",
+   "want": "C",
+   "got": "C",
+   "ok": true
+  },
+  {
+   "cat": "economics",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "economics",
+   "want": "E",
+   "got": "E",
+   "ok": true
+  },
+  {
+   "cat": "economics",
+   "want": "H",
+   "got": "H",
+   "ok": true
+  },
+  {
+   "cat": "economics",
+   "want": "D",
+   "got": "C",
+   "ok": false
+  },
+  {
+   "cat": "economics",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "engineering",
+   "want": "C",
+   "got": "C",
+   "ok": true
+  },
+  {
+   "cat": "engineering",
+   "want": "C",
+   "got": "C",
+   "ok": true
+  },
+  {
+   "cat": "engineering",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "engineering",
+   "want": "H",
+   "got": "H",
+   "ok": true
+  },
+  {
+   "cat": "engineering",
+   "want": "G",
+   "got": "G",
+   "ok": true
+  },
+  {
+   "cat": "engineering",
+   "want": "B",
+   "got": "B",
+   "ok": true
+  },
+  {
+   "cat": "engineering",
+   "want": "G",
+   "got": null,
+   "ok": false
+  },
+  {
+   "cat": "engineering",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "engineering",
+   "want": "F",
+   "got": "F",
+   "ok": true
+  },
+  {
+   "cat": "engineering",
+   "want": "J",
+   "got": null,
+   "ok": false
+  },
+  {
+   "cat": "engineering",
+   "want": "H",
+   "got": "H",
+   "ok": true
+  },
+  {
+   "cat": "engineering",
+   "want": "I",
+   "got": "E",
+   "ok": false
+  },
+  {
+   "cat": "engineering",
+   "want": "J",
+   "got": null,
+   "ok": false
+  },
+  {
+   "cat": "engineering",
+   "want": "H",
+   "got": "H",
+   "ok": true
+  },
+  {
+   "cat": "engineering",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "engineering",
+   "want": "E",
+   "got": "E",
+   "ok": true
+  },
+  {
+   "cat": "engineering",
+   "want": "E",
+   "got": "E",
+   "ok": true
+  },
+  {
+   "cat": "engineering",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "engineering",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "engineering",
+   "want": "G",
+   "got": "G",
+   "ok": true
+  },
+  {
+   "cat": "health",
+   "want": "E",
+   "got": "E",
+   "ok": true
+  },
+  {
+   "cat": "health",
+   "want": "C",
+   "got": "A",
+   "ok": false
+  },
+  {
+   "cat": "health",
+   "want": "I",
+   "got": "I",
+   "ok": true
+  },
+  {
+   "cat": "health",
+   "want": "F",
+   "got": "F",
+   "ok": true
+  },
+  {
+   "cat": "health",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "health",
+   "want": "E",
+   "got": "E",
+   "ok": true
+  },
+  {
+   "cat": "health",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "health",
+   "want": "G",
+   "got": "G",
+   "ok": true
+  },
+  {
+   "cat": "health",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "health",
+   "want": "B",
+   "got": "B",
+   "ok": true
+  },
+  {
+   "cat": "health",
+   "want": "B",
+   "got": "B",
+   "ok": true
+  },
+  {
+   "cat": "health",
+   "want": "A",
+   "got": "E",
+   "ok": false
+  },
+  {
+   "cat": "health",
+   "want": "G",
+   "got": "C",
+   "ok": false
+  },
+  {
+   "cat": "health",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "health",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "health",
+   "want": "C",
+   "got": "C",
+   "ok": true
+  },
+  {
+   "cat": "health",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "health",
+   "want": "H",
+   "got": "A",
+   "ok": false
+  },
+  {
+   "cat": "health",
+   "want": "G",
+   "got": "I",
+   "ok": false
+  },
+  {
+   "cat": "health",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "history",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "history",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "history",
+   "want": "C",
+   "got": "C",
+   "ok": true
+  },
+  {
+   "cat": "history",
+   "want": "E",
+   "got": "I",
+   "ok": false
+  },
+  {
+   "cat": "history",
+   "want": "G",
+   "got": "D",
+   "ok": false
+  },
+  {
+   "cat": "history",
+   "want": "G",
+   "got": "B",
+   "ok": false
+  },
+  {
+   "cat": "history",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "history",
+   "want": "B",
+   "got": "F",
+   "ok": false
+  },
+  {
+   "cat": "history",
+   "want": "H",
+   "got": "H",
+   "ok": true
+  },
+  {
+   "cat": "history",
+   "want": "J",
+   "got": "F",
+   "ok": false
+  },
+  {
+   "cat": "history",
+   "want": "H",
+   "got": "H",
+   "ok": true
+  },
+  {
+   "cat": "history",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "history",
+   "want": "I",
+   "got": "I",
+   "ok": true
+  },
+  {
+   "cat": "history",
+   "want": "B",
+   "got": "D",
+   "ok": false
+  },
+  {
+   "cat": "history",
+   "want": "D",
+   "got": "F",
+   "ok": false
+  },
+  {
+   "cat": "history",
+   "want": "F",
+   "got": "D",
+   "ok": false
+  },
+  {
+   "cat": "history",
+   "want": "A",
+   "got": "I",
+   "ok": false
+  },
+  {
+   "cat": "history",
+   "want": "J",
+   "got": "J",
+   "ok": true
+  },
+  {
+   "cat": "history",
+   "want": "A",
+   "got": "D",
+   "ok": false
+  },
+  {
+   "cat": "history",
+   "want": "C",
+   "got": "C",
+   "ok": true
+  },
+  {
+   "cat": "law",
+   "want": "D",
+   "got": "G",
+   "ok": false
+  },
+  {
+   "cat": "law",
+   "want": "B",
+   "got": "B",
+   "ok": true
+  },
+  {
+   "cat": "law",
+   "want": "F",
+   "got": "H",
+   "ok": false
+  },
+  {
+   "cat": "law",
+   "want": "A",
+   "got": "C",
+   "ok": false
+  },
+  {
+   "cat": "law",
+   "want": "E",
+   "got": "E",
+   "ok": true
+  },
+  {
+   "cat": "law",
+   "want": "C",
+   "got": "C",
+   "ok": true
+  },
+  {
+   "cat": "law",
+   "want": "G",
+   "got": "G",
+   "ok": true
+  },
+  {
+   "cat": "law",
+   "want": "E",
+   "got": "H",
+   "ok": false
+  },
+  {
+   "cat": "law",
+   "want": "A",
+   "got": "B",
+   "ok": false
+  },
+  {
+   "cat": "law",
+   "want": "J",
+   "got": "B",
+   "ok": false
+  },
+  {
+   "cat": "law",
+   "want": "I",
+   "got": "B",
+   "ok": false
+  },
+  {
+   "cat": "law",
+   "want": "I",
+   "got": "I",
+   "ok": true
+  },
+  {
+   "cat": "law",
+   "want": "H",
+   "got": "J",
+   "ok": false
+  },
+  {
+   "cat": "law",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "law",
+   "want": "D",
+   "got": "E",
+   "ok": false
+  },
+  {
+   "cat": "law",
+   "want": "C",
+   "got": "H",
+   "ok": false
+  },
+  {
+   "cat": "law",
+   "want": "G",
+   "got": "G",
+   "ok": true
+  },
+  {
+   "cat": "law",
+   "want": "B",
+   "got": "B",
+   "ok": true
+  },
+  {
+   "cat": "law",
+   "want": "B",
+   "got": "E",
+   "ok": false
+  },
+  {
+   "cat": "law",
+   "want": "C",
+   "got": "F",
+   "ok": false
+  },
+  {
+   "cat": "math",
+   "want": "H",
+   "got": "C",
+   "ok": false
+  },
+  {
+   "cat": "math",
+   "want": "H",
+   "got": "H",
+   "ok": true
+  },
+  {
+   "cat": "math",
+   "want": "C",
+   "got": "C",
+   "ok": true
+  },
+  {
+   "cat": "math",
+   "want": "H",
+   "got": "H",
+   "ok": true
+  },
+  {
+   "cat": "math",
+   "want": "B",
+   "got": null,
+   "ok": false
+  },
+  {
+   "cat": "math",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "math",
+   "want": "J",
+   "got": "J",
+   "ok": true
+  },
+  {
+   "cat": "math",
+   "want": "J",
+   "got": "G",
+   "ok": false
+  },
+  {
+   "cat": "math",
+   "want": "I",
+   "got": "I",
+   "ok": true
+  },
+  {
+   "cat": "math",
+   "want": "G",
+   "got": "B",
+   "ok": false
+  },
+  {
+   "cat": "math",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "math",
+   "want": "H",
+   "got": "H",
+   "ok": true
+  },
+  {
+   "cat": "math",
+   "want": "E",
+   "got": "E",
+   "ok": true
+  },
+  {
+   "cat": "math",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "math",
+   "want": "F",
+   "got": "F",
+   "ok": true
+  },
+  {
+   "cat": "math",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "math",
+   "want": "B",
+   "got": "B",
+   "ok": true
+  },
+  {
+   "cat": "math",
+   "want": "F",
+   "got": "F",
+   "ok": true
+  },
+  {
+   "cat": "math",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "math",
+   "want": "J",
+   "got": "J",
+   "ok": true
+  },
+  {
+   "cat": "philosophy",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "philosophy",
+   "want": "D",
+   "got": "I",
+   "ok": false
+  },
+  {
+   "cat": "philosophy",
+   "want": "I",
+   "got": "J",
+   "ok": false
+  },
+  {
+   "cat": "philosophy",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "philosophy",
+   "want": "E",
+   "got": "E",
+   "ok": true
+  },
+  {
+   "cat": "philosophy",
+   "want": "I",
+   "got": "I",
+   "ok": true
+  },
+  {
+   "cat": "philosophy",
+   "want": "D",
+   "got": "C",
+   "ok": false
+  },
+  {
+   "cat": "philosophy",
+   "want": "J",
+   "got": "J",
+   "ok": true
+  },
+  {
+   "cat": "philosophy",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "philosophy",
+   "want": "H",
+   "got": "C",
+   "ok": false
+  },
+  {
+   "cat": "philosophy",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "philosophy",
+   "want": "G",
+   "got": "G",
+   "ok": true
+  },
+  {
+   "cat": "philosophy",
+   "want": "B",
+   "got": "B",
+   "ok": true
+  },
+  {
+   "cat": "philosophy",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "philosophy",
+   "want": "E",
+   "got": "B",
+   "ok": false
+  },
+  {
+   "cat": "philosophy",
+   "want": "D",
+   "got": "C",
+   "ok": false
+  },
+  {
+   "cat": "philosophy",
+   "want": "I",
+   "got": "I",
+   "ok": true
+  },
+  {
+   "cat": "philosophy",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "philosophy",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "philosophy",
+   "want": "C",
+   "got": "C",
+   "ok": true
+  },
+  {
+   "cat": "physics",
+   "want": "I",
+   "got": "I",
+   "ok": true
+  },
+  {
+   "cat": "physics",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "physics",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "physics",
+   "want": "B",
+   "got": "B",
+   "ok": true
+  },
+  {
+   "cat": "physics",
+   "want": "J",
+   "got": "J",
+   "ok": true
+  },
+  {
+   "cat": "physics",
+   "want": "F",
+   "got": "F",
+   "ok": true
+  },
+  {
+   "cat": "physics",
+   "want": "G",
+   "got": "G",
+   "ok": true
+  },
+  {
+   "cat": "physics",
+   "want": "E",
+   "got": "E",
+   "ok": true
+  },
+  {
+   "cat": "physics",
+   "want": "C",
+   "got": "C",
+   "ok": true
+  },
+  {
+   "cat": "physics",
+   "want": "J",
+   "got": "J",
+   "ok": true
+  },
+  {
+   "cat": "physics",
+   "want": "H",
+   "got": "H",
+   "ok": true
+  },
+  {
+   "cat": "physics",
+   "want": "F",
+   "got": "F",
+   "ok": true
+  },
+  {
+   "cat": "physics",
+   "want": "I",
+   "got": "I",
+   "ok": true
+  },
+  {
+   "cat": "physics",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "physics",
+   "want": "E",
+   "got": "E",
+   "ok": true
+  },
+  {
+   "cat": "physics",
+   "want": "B",
+   "got": "B",
+   "ok": true
+  },
+  {
+   "cat": "physics",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "physics",
+   "want": "C",
+   "got": "C",
+   "ok": true
+  },
+  {
+   "cat": "physics",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "physics",
+   "want": "J",
+   "got": "J",
+   "ok": true
+  },
+  {
+   "cat": "psychology",
+   "want": "E",
+   "got": "E",
+   "ok": true
+  },
+  {
+   "cat": "psychology",
+   "want": "I",
+   "got": "I",
+   "ok": true
+  },
+  {
+   "cat": "psychology",
+   "want": "E",
+   "got": "E",
+   "ok": true
+  },
+  {
+   "cat": "psychology",
+   "want": "F",
+   "got": "G",
+   "ok": false
+  },
+  {
+   "cat": "psychology",
+   "want": "B",
+   "got": "B",
+   "ok": true
+  },
+  {
+   "cat": "psychology",
+   "want": "G",
+   "got": "G",
+   "ok": true
+  },
+  {
+   "cat": "psychology",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "psychology",
+   "want": "J",
+   "got": "J",
+   "ok": true
+  },
+  {
+   "cat": "psychology",
+   "want": "F",
+   "got": "F",
+   "ok": true
+  },
+  {
+   "cat": "psychology",
+   "want": "G",
+   "got": "G",
+   "ok": true
+  },
+  {
+   "cat": "psychology",
+   "want": "B",
+   "got": "B",
+   "ok": true
+  },
+  {
+   "cat": "psychology",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "psychology",
+   "want": "B",
+   "got": "B",
+   "ok": true
+  },
+  {
+   "cat": "psychology",
+   "want": "D",
+   "got": "E",
+   "ok": false
+  },
+  {
+   "cat": "psychology",
+   "want": "H",
+   "got": "A",
+   "ok": false
+  },
+  {
+   "cat": "psychology",
+   "want": "I",
+   "got": "B",
+   "ok": false
+  },
+  {
+   "cat": "psychology",
+   "want": "E",
+   "got": "E",
+   "ok": true
+  },
+  {
+   "cat": "psychology",
+   "want": "C",
+   "got": "J",
+   "ok": false
+  },
+  {
+   "cat": "psychology",
+   "want": "E",
+   "got": "E",
+   "ok": true
+  },
+  {
+   "cat": "psychology",
+   "want": "D",
+   "got": "I",
+   "ok": false
+  },
+  {
+   "cat": "other",
+   "want": "C",
+   "got": "C",
+   "ok": true
+  },
+  {
+   "cat": "other",
+   "want": "C",
+   "got": "C",
+   "ok": true
+  },
+  {
+   "cat": "other",
+   "want": "B",
+   "got": "C",
+   "ok": false
+  },
+  {
+   "cat": "other",
+   "want": "G",
+   "got": "G",
+   "ok": true
+  },
+  {
+   "cat": "other",
+   "want": "F",
+   "got": "F",
+   "ok": true
+  },
+  {
+   "cat": "other",
+   "want": "E",
+   "got": "F",
+   "ok": false
+  },
+  {
+   "cat": "other",
+   "want": "F",
+   "got": "F",
+   "ok": true
+  },
+  {
+   "cat": "other",
+   "want": "G",
+   "got": "G",
+   "ok": true
+  },
+  {
+   "cat": "other",
+   "want": "F",
+   "got": "F",
+   "ok": true
+  },
+  {
+   "cat": "other",
+   "want": "B",
+   "got": "D",
+   "ok": false
+  },
+  {
+   "cat": "other",
+   "want": "B",
+   "got": "B",
+   "ok": true
+  },
+  {
+   "cat": "other",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "other",
+   "want": "F",
+   "got": "F",
+   "ok": true
+  },
+  {
+   "cat": "other",
+   "want": "D",
+   "got": "A",
+   "ok": false
+  },
+  {
+   "cat": "other",
+   "want": "C",
+   "got": "D",
+   "ok": false
+  },
+  {
+   "cat": "other",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "other",
+   "want": "B",
+   "got": "B",
+   "ok": true
+  },
+  {
+   "cat": "other",
+   "want": "A",
+   "got": "A",
+   "ok": true
+  },
+  {
+   "cat": "other",
+   "want": "D",
+   "got": "D",
+   "ok": true
+  },
+  {
+   "cat": "other",
+   "want": "A",
+   "got": "B",
+   "ok": false
+  }
+ ],
+ "secs": 200.4,
+ "acc": 75.0
+}

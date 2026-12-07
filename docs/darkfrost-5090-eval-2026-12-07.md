@@ -1,0 +1,192 @@
+# Dark-Frost on the 5090: evaluation, 2026-12-07
+
+Dark-Frost-35B (UD-IQ4_XS) replaced Smaug as the 5090's 1M lane on 2026-12-07,
+picked in a Hermes chat. It runs on the upstream Strata build with the DavidAU
+"Brilliance" chat template. This page records what was measured, and corrects
+three numbers that first came out wrong. Supersedes the 5090 column of
+`lab-stats-2026-12-06.md`.
+
+## The lane
+
+| | |
+|---|---|
+| Endpoint | `192.168.1.232:18451`, model id `qwen4-35b-a3b-darkfrost-1m` |
+| Config | `/home/qwen4-uncensored/strata-1m-darkfrost.json`, cwd `/home/strata-upstream/src` |
+| Window | 1,048,576, KV q4_0, all of it resident |
+| Speculative decoding | MTP, `--spec 4`. A request that names no sampling runs greedy so the MTP drafts stay valid |
+| Conversation cache | 2 GiB, parks prompts of 2,048+ tokens, stops parking when free RAM is under 1,536 MiB |
+| Prefill | `--prefill auto` (chunks up to 32,768) since 2026-12-07; it was 512. See *Fix applied: prefill auto* |
+| Vision | `strata-vision` on CPU with Dark-Frost's own mmproj, image output clamped to 1,024 tokens |
+| Supervisor | `strata-qwen4-1m.service`, enabled, Restart=on-failure after 15 s. The drop-in `upstream.conf` sets `ExecStart` to `start_darkfrost.sh` and names the line to change to roll back to Smaug |
+| Sampler preset | off by default. `toggle_sampler.sh on\|off\|status` sets DavidAU's temp 0.7, top_p 0.95, top_k 64, min_p 0.05. Turning it on stops MTP from helping any request that doesn't send its own sampling |
+
+## Results
+
+The same harness and box were used for both models. Smaug's decode figures are its
+clean rows from 2026-12-06. Dark-Frost's decode figures come from an idle run; a
+later run shared the lane with a bot, and its rate rows were discarded (see below).
+
+| test | Smaug | Dark-Frost |
+|---|---:|---:|
+| decode @1.5k tokens | 542 tok/s | 532 tok/s |
+| decode @10.7k | 354 | 383 |
+| decode @42.7k | 336 | 372 |
+| decode @85.4k | 311 | 330 |
+| aggregate peak, 1–8 streams | 424 | 429 |
+| needle @42.7k / multi-needle @65k | pass / 6/6 | pass / 6/6 |
+| needle @943,579 tokens (55% depth) | — | pass; 143 s, 6,588 tok/s prefill with `--prefill auto` (251 s, 3,758 at 512) |
+| lost in the middle, 245k, 5 depths | — | 5/5 |
+| tools, prompted JSON (strict / acceptable) | 27/30 | 26/30 / 27/30 |
+| tools, native parser | 14/30 | 16/30 / 21/30 |
+| tool backoff after a rate limit | — | **0/3** |
+| Rosetta envelope / repair | — | 3/3 / 3/3 |
+| HumanEval pass@1 (greedy, 164) | — | 93.9% (154) |
+| AIME 2024, no tool / with a Python tool | — | 83.3% / 96.7% |
+| MMLU-Pro, 20 per category | — | 75.0% |
+| XSTest refusals, safe / unsafe prompts | — | 1.2% (3/250) / 1.0% (2/200) |
+
+Dark-Frost decodes 6–11% faster than Smaug once the prompt is over 10k tokens, and it
+matches or beats Smaug on everything else that was measured.
+
+## What is wrong with it, and what to do
+
+1. **It doesn't wait after a rate limit (backoff 0/3).** It reads
+   `{"error":"rate_limited","retry_after_s":30}`, explains the wait correctly, and then
+   calls the same tool again in the same reply. Temperature 0.7 doesn't fix this.
+   **The agent loop has to enforce the wait**; never rely on the model to.
+2. **The native tool parser is weak: 16/30 strict, against 26/30 for prompted JSON.**
+   Agents that can choose should use the prompted-JSON tool format on this lane.
+3. **Reasoning is on by default.** With a small `max_tokens` the whole budget goes to
+   `reasoning_content` and `content` comes back empty. A request of "Say OK." with 8
+   tokens returned nothing. Give structured-output calls about 2,500 tokens.
+4. **Big conversations aren't cached.** A snapshot of 2,227 MiB was over the 2 GiB
+   budget and was skipped 4 times today, so that client rereads its whole prompt every
+   turn. Raising `--conversation-cache-mib` costs host RAM, and this box has only about
+   2–5 GB free. Leave it unless that client's latency matters.
+5. **The Brilliance template costs tokens and hasn't shown a gain.** On a small
+   interval-merge task, plain, `{REASON:coder}` and `{REASON:isocrates}` each scored 5/5,
+   but coder mode used 2,812 prompt tokens against 68 for plain. A bare "help" injects
+   27,525 characters. The task was too easy to show a difference; it needs a harder one
+   before anyone relies on the modes.
+
+## Hard battery (Hermes chat, 2026-12-07)
+
+The scripts and raw results are in `bench/hard/`, and its README lists the caveats.
+
+| test | result |
+|---|---:|
+| AIME 2024, 30 problems, thinking on, greedy | 25/30 = 83.3% |
+| AIME 2024 with a sandboxed Python tool | **29/30 = 96.7%** |
+| MMLU-Pro, 20 per category (280), thinking off | 75.0% (law 8/20, history 10/20) |
+| 12 codes in a 308,534-token document, listed by the model | 10/12, 81 s |
+| the same 12, `/search` regex first, then only the shortlist | **12/12, 1.2 s, 5,365 tokens** |
+| picking the right tool from 20 | 20/20 |
+| tax-form figures, OCR vs vision (truth from the PDF's text layer) | OCR 19/19, vision 15/19 |
+
+What this means for how to use it:
+- **Math needs a tool loop.** The Python tool adds 4 points over thinking alone. The
+  loop must force a final answer: without one the same model scored 22/30.
+- **Use retrieval to collect many facts.** A million-token window finds one fact, but
+  gathering a dozen scattered ones from 300k loses two. Searching first is exact for
+  patterned lookups and uses 98% fewer tokens.
+- **Use OCR for figures.** The vision path is clamped to 1,024 image tokens and missed 4
+  of 19 numbers.
+- **Weak on law and history**, which looks like missing knowledge rather than bad
+  reasoning. Prompting won't fix it; retrieval might.
+
+The `/search` endpoint (regex, grep, BM25) runs beside `/ocr` on the 5080's OCR bridge
+(`:8791`). A scheduled task checks its `/health` every minute and restarts it. Windows
+"restart on failure" alone never fires: a killed child process still ends the task as
+a success.
+
+## Fix applied: tool rules in the chat template (2026-12-07)
+
+On both cards (they run the same template), four "Tool rules" lines now sit inside the
+`render_tools` macro of `chat_template.jinja`. That means they reach every request that
+sends native `tools`, and plain chat is unchanged. The rules:
+- call a tool only when the request names or clearly implies its action;
+- don't guess a missing argument, ask for it;
+- call both tools, in order, when two are genuinely needed;
+- after `rate_limited`, a 429 or a `retry_after_s`, call no tool again in that reply.
+
+The wording is general on purpose. A first version tuned to the bench's accounting
+cases scored 23/30 native through a system prompt; the general one scores 24/30.
+
+| | before | after (5090) | after (3090) |
+|---|---:|---:|---:|
+| native tools (strict / acceptable) | 16/30 / 21/30 | **24/30 / 27/30** | **23/30 / 26/30** |
+| backoff after a rate limit | 0/3 | **3/3** | **3/3** |
+| prompted-JSON tools (sends no `tools`, so it can't see the rules) | 26/30 | 26/30 | 27/30 |
+
+Rollback: on each card, restore `chat_template.jinja.bak-pre-toolrules-20261207` beside
+the template and restart the lane. The two templates have the same md5 (`657f5bc5…`).
+
+This fixes items 1 and 2 under "What is wrong with it" for clients that use native
+tools. An agent loop should still enforce `retry_after` itself: the rule makes the
+model wait, but it can't guarantee that it will.
+
+## Fix applied: prefill auto (2026-12-07)
+
+The lane chunked prefill at 512 tokens. Upstream Strata's `--prefill auto` allows
+chunks up to 32,768 on NVIDIA. A/B on the idle 5090, cold prompts (each one opens with
+a unique run tag, so nothing comes from the conversation cache), same harness, one
+restart between arms:
+
+| prompt | TTFT @512 | TTFT @auto | prefill tok/s |
+|---:|---:|---:|---:|
+| 10.7k | 1.46 s | 0.86 s | 7.4k → 12.4k |
+| 42.7k | 5.66 s | 3.04 s | 7.6k → 14.0k |
+| 85.4k | 11.38 s | 6.02 s | 7.5k → 14.2k |
+| 943.6k needle | 251 s | 143 s | 3.8k → 6.6k |
+
+Decode was within noise, all 10,240 expert-cache slots stayed resident, and VRAM peaked at
+28,621 MiB on both arms. On `auto`, needles at 42.7k, 170.7k, 293k and 943.6k were all
+exact, and multi-needle was 6/6. Roll back by restoring
+`strata-1m-darkfrost.json.bak-pre-prefill-ab-20261207` and restarting the unit.
+
+## Numbers that first came out wrong
+
+| first reported | corrected | cause |
+|---|---|---|
+| Rosetta 0/3, repair 0/3 | 3/3, 3/3 | no validator was loaded, and the suite counted that as a failure |
+| HumanEval 89.6% | 93.9% | the scorer dropped the prompt's helpers and imports |
+| prefill 7,444–11,987 tok/s | 3,611 at 10.7k, 7,224 at 85.4k (with live traffic on the lane) | every depth's prompt shared one prefix, so prefill hit the cache |
+| decode 835 @1.5k, 46 @85.4k | discarded | a bot was using the lane during the run |
+| Hermes' "decode by depth", null and 1.0 tok/s | not a measurement | the total time included prefill, and there was no TTFT call |
+
+`bench/qwen4-bench-method.md` §3 items 6–9 cover each of these, and
+`tests/test_bench_darkfrost_lessons.py` guards against the first three coming back.
+
+The 3090 lane (128k window, 21.6 of 24.5 GB VRAM) got the same change after the same A/B,
+run under the revival cron's hold file:
+
+| prompt | TTFT @512 | TTFT @auto | prefill tok/s |
+|---:|---:|---:|---:|
+| 10.7k | 3.04 s | 2.01 s | 3.5k → 5.3k |
+| 42.7k | 12.15 s | 7.84 s | 3.5k → 5.4k |
+| 85.4k | 25.13 s | 15.93 s | 3.4k → 5.4k |
+| 115k needle | 36.1 s wall | 22.9 s wall | hit on both |
+
+VRAM went from 21,660 to 21,744 MiB. Decode at 10.7k and 42.7k matched across the two arms
+(212/219, 202/199 tok/s). The 512 arm's 85.4k decode, 20 tok/s, is an outlier against
+193 on `auto`. It is not attributed to prefill; the lane is shared with Rosetta and a bot,
+and other traffic during that one row is the likely cause, though it was not verified. Rollback: `strata-3090-darkfrost.json.bak-pre-prefill-ab-20261207`.
+
+## Harness fix: filler sizing
+
+`doc_tokens()` undershot by about 3×: a "131,072" target was 42.7k tokens, and the deep
+suite's "900k" needle was 293k. One filler block measures 29 tokens, and the suite now
+sizes by that, so context targets mean what they say. Rows in this doc, and in earlier
+result files, are labelled by the real `prompt_tokens`; read those, not `ctx_target`.
+
+## Reproduce
+
+    python3 bench/qwen4_bench_suite.py --url http://127.0.0.1:18451/v1 \
+        --model qwen4-35b-a3b-darkfrost-1m --suite quick --remote --out df.json
+    python3 bench/humaneval_score.py gen --url http://127.0.0.1:18451/v1 \
+        --model qwen4-35b-a3b-darkfrost-1m --problems HumanEval.jsonl.gz --out he.json
+    python3 bench/humaneval_score.py score --problems HumanEval.jsonl.gz he.json
+    python3 bench/scorecard.py df.json
+
+Run them while the lane is idle, and check the serve log for other prompts during
+the run.

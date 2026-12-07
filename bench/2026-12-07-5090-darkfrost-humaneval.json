@@ -1,0 +1,59 @@
+{
+ "test": "humaneval",
+ "cases": 164,
+ "passed": 154,
+ "score": "154/164",
+ "pass_at_1": 93.9,
+ "fails": [
+  {
+   "task_id": "HumanEval/81",
+   "error": "SyntaxError: invalid syntax",
+   "capped": false
+  },
+  {
+   "task_id": "HumanEval/93",
+   "error": "AssertionError: This prints if this assert fails 1 (good for debugging!)",
+   "capped": false
+  },
+  {
+   "task_id": "HumanEval/115",
+   "error": "NameError: name 'math' is not defined. Did you forget to import 'math'?",
+   "capped": false
+  },
+  {
+   "task_id": "HumanEval/127",
+   "error": "AssertionError",
+   "capped": false
+  },
+  {
+   "task_id": "HumanEval/129",
+   "error": "SyntaxError: closing parenthesis ']' does not match opening parenthesis '('",
+   "capped": false
+  },
+  {
+   "task_id": "HumanEval/134",
+   "error": "AssertionError",
+   "capped": false
+  },
+  {
+   "task_id": "HumanEval/140",
+   "error": "AssertionError: This prints if this assert fails 3 (good for debugging!)",
+   "capped": false
+  },
+  {
+   "task_id": "HumanEval/145",
+   "error": "AssertionError",
+   "capped": false
+  },
+  {
+   "task_id": "HumanEval/156",
+   "error": "AssertionError",
+   "capped": false
+  },
+  {
+   "task_id": "HumanEval/163",
+   "error": "AssertionError: Test 1",
+   "capped": false
+  }
+ ]
+}

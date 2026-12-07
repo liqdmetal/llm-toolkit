@@ -14,8 +14,11 @@ Columns:
   tok/J@2k       decode tok/s divided by average GPU watts during that test
   agg peak       best aggregate tok/s seen in concurrency / conc_sweep
   needle         long-context hits, single needles plus multi-needle finds
-  tools, native tools, rosetta, repair  passed / cases
-                 (native tools = the server's tool-call parser, not ours)
+  tools, native tools, backoff, rosetta, repair  passed / cases
+                 (native tools = the server's tool-call parser, not ours;
+                 backoff = did not re-call a tool that answered "rate limited")
+                 A rosetta run with no validator loaded judged nothing, so it is "-",
+                 never 0/N -- including older files whose rows all say "no module".
   mem GiB        peak GPU memory over the whole run
 
 GPU columns (tok/J, mem) need the serving GPU's own readings. A run made with
@@ -31,7 +34,7 @@ import os
 import sys
 
 COLS = ["run", "model", "quant", "bpw", "dec@2k", "dec@128k", "ttft@2k", "tok/J@2k",
-        "agg peak", "needle", "tools", "native tools", "rosetta", "repair", "mem GiB"]
+        "agg peak", "needle", "tools", "native tools", "backoff", "rosetta", "repair", "mem GiB"]
 
 # Above this a tok/s figure is a timing artifact (an early suite divided by ~0 when
 # the prefix was cached), not a measurement. Shown as "-".
@@ -45,6 +48,14 @@ LOCAL_UTIL_MIN = 50.0
 
 def _frac(a, b):
     return f"{a}/{b}" if b else None
+
+
+def _unjudged(r):
+    """A result nothing judged: skipped, or every row failed only for want of a validator."""
+    if r.get("skipped"):
+        return True
+    rows = r.get("rows") or []
+    return bool(rows) and all(x.get("error") == "no module" for x in rows)
 
 
 def _rate(v):
@@ -103,9 +114,9 @@ def score(path):
     row["needle"] = _frac(hits, total)
 
     for test, key, col in (("tools", "passed", "tools"),
-                           ("tools_native", "passed", "native tools"), ("rosetta", "valid", "rosetta"),
-                           ("rosetta_repair", "repaired", "repair")):
-        rs = by.get(test, [])
+                           ("tools_native", "passed", "native tools"), ("backoff", "passed", "backoff"),
+                           ("rosetta", "valid", "rosetta"), ("rosetta_repair", "repaired", "repair")):
+        rs = [r for r in by.get(test, []) if not _unjudged(r)]
         row[col] = _frac(sum(r.get(key, 0) for r in rs), sum(r.get("cases", 0) for r in rs))
 
     mems = [((r.get("telemetry") or {}).get("mem_mib") or {}).get("max") for r in res]

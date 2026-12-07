@@ -1,0 +1,18 @@
+{
+ "n_codes": 12,
+ "recovered": 12,
+ "recall_pct": 100.0,
+ "missing": [],
+ "search_secs": 0.02,
+ "model_secs": 1.2,
+ "total_secs": 1.2,
+ "prompt_tokens": 5365,
+ "shortlist_chars": 17594,
+ "hits": 12,
+ "mode": "regex",
+ "baseline": {
+  "recovered": 10,
+  "prompt_tokens": 308534,
+  "secs": 81
+ }
+}
