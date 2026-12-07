@@ -1,0 +1,60 @@
+{
+ "when": "2026-12-06",
+ "url": "http://127.0.0.1:18451/v1",
+ "model": "qwen4-35b-a3b-uncensored",
+ "suite": "quick",
+ "gpu_telemetry": "off (remote)",
+ "results": [
+  {
+   "test": "decode",
+   "ctx_target": 2048,
+   "prompt_tokens": 1487,
+   "completion_tokens": 256,
+   "ttft_s": 7.59,
+   "wall_s": 1.45,
+   "decode_window_s": 1.45,
+   "decode_tok_s": 176.5,
+   "unmeasurable": false,
+   "prefill_cached": true,
+   "prefill_tok_s": 196.0
+  },
+  {
+   "test": "decode",
+   "ctx_target": 32768,
+   "prompt_tokens": 10680,
+   "completion_tokens": 256,
+   "ttft_s": 3.96,
+   "wall_s": 1.36,
+   "decode_window_s": 1.36,
+   "decode_tok_s": 187.6,
+   "unmeasurable": false,
+   "prefill_cached": true,
+   "prefill_tok_s": 2695.0
+  },
+  {
+   "test": "decode",
+   "ctx_target": 131072,
+   "prompt_tokens": 42696,
+   "completion_tokens": 256,
+   "ttft_s": 16.01,
+   "wall_s": 1.56,
+   "decode_window_s": 1.56,
+   "decode_tok_s": 164.3,
+   "unmeasurable": false,
+   "prefill_cached": true,
+   "prefill_tok_s": 2667.0
+  }
+ ],
+ "tools": {
+  "test": "tools",
+  "cases": 30,
+  "passed": 26,
+  "acceptable": 27,
+  "score": "26/30",
+  "semantic_score": "27/30"
+ },
+ "notes": [
+  "85k-token rung skipped: an earlier run at that depth left the lane unresponsive and it had to be restarted",
+  "first rung TTFT (7.59 s) includes cold CUDA-graph capture after the restart"
+ ]
+}
