@@ -24,7 +24,9 @@ below is what turns a change into a number we can defend.
 | TTFT | s | the `max_tokens=1` call | the only latency a user feels on a long prompt |
 | **tok/J** | tokens per joule | mean package watts × wall, from `nvidia-smi` sampled at 4 Hz | both cards sit near their power limit; a speed win that costs the same watts is a different win than one that does not |
 | aggregate @N streams | tok/s | N concurrent 128-token requests | the metric that decides whether batching is worth VRAM |
-| quality | pass/fail | needle at 60% depth, Rosetta envelope validity | a gate, not a score |
+| quality | pass/fail | needle at 60% depth, Rosetta envelope validity (judged by `rosetta_envelope_v2.decode_event`) | a gate, not a score |
+| backoff | pass/fail | after a tool answers "rate limited, retry in N s", the reply must contain no tool call | an agent loop that trusts the model to wait hammers the limited service |
+| HumanEval pass@1 | % of 164 | `bench/humaneval_score.py`, greedy, prompt kept in the scored program | code correctness the tool and needle tests do not see |
 
 ## 3. Confounders we have already been bitten by
 
@@ -42,6 +44,23 @@ below is what turns a change into a number we can defend.
    any concurrency number.
 5. **Power.** A 5090 at 490 W and the same card at 400 W are different machines. Report
    watts with every arm.
+6. **A shared prefix between depths.** Every depth used to start with the same filler, so
+   the deeper TTFT call reused the shallower prompt's cache and "cold" prefill read 7.4k
+   to 12k tok/s. Each request now starts with its own `[bench run <hex>]` line. A tag at
+   the end does not help: prefix matching stops at the first token that differs.
+7. **An absent judge scored as a failure.** With no Rosetta validator loaded, every
+   envelope was recorded invalid (0/3, 0/3) while the replies were well formed; with the
+   validator the same model scored 3/3 and 3/3. A test nothing judged is `skipped`, and the
+   scorecard shows "-". The suite finds the validator from `--rosetta-module`,
+   `$ROSETTA_MODULE`, a copy beside the script, or the sibling `rosetta` checkout.
+8. **A scorer that drops the prompt.** HumanEval problems define helpers and imports in
+   the prompt; scoring only the extracted code under-counted Dark-Frost by 7 problems
+   (89.6% vs 93.9%).
+9. **Live traffic on the lane.** A lane with a client on it cannot give a decode rate:
+   on 2026-12-07 the same Dark-Frost lane read 532 then 835 tok/s at 1.5k, and 330 then 46
+   at 85k, between an idle run and one shared with a bot. Check the serve log for
+   other prompts during the run, and discard rate rows from a busy run; quality rows
+   survive.
 
 ## 4. Experiment matrix (in order, each with its predicted outcome written first)
 

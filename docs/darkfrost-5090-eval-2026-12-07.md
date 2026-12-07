@@ -1,0 +1,92 @@
+# Dark-Frost on the 5090: evaluation, 2026-12-07
+
+Dark-Frost-35B (UD-IQ4_XS) replaced Smaug as the 5090's 1M lane on 2026-12-07,
+picked in a Hermes chat. It runs on the upstream Strata build with the DavidAU
+"Brilliance" chat template. This page records what was measured, and corrects
+three numbers that first came out wrong. Supersedes the 5090 column of
+`lab-stats-2026-12-06.md`.
+
+## The lane
+
+| | |
+|---|---|
+| Endpoint | `192.168.1.232:18451`, model id `qwen4-35b-a3b-darkfrost-1m` |
+| Config | `/home/qwen4-uncensored/strata-1m-darkfrost.json`, cwd `/home/strata-upstream/src` |
+| Window | 1,048,576, KV q4_0, all of it resident |
+| Speculative decoding | MTP, `--spec 4`. A request that names no sampling runs greedy so the MTP drafts stay valid |
+| Conversation cache | 2 GiB, parks prompts of 2,048+ tokens, stops parking when free RAM is under 1,536 MiB |
+| Vision | `strata-vision` on CPU with Dark-Frost's own mmproj, image output clamped to 1,024 tokens |
+| Supervisor | `strata-qwen4-1m.service`, enabled, Restart=on-failure after 15 s. The drop-in `upstream.conf` sets `ExecStart` to `start_darkfrost.sh` and names the line to change to roll back to Smaug |
+| Sampler preset | off by default. `toggle_sampler.sh on\|off\|status` sets DavidAU's temp 0.7, top_p 0.95, top_k 64, min_p 0.05. Turning it on stops MTP from helping any request that doesn't send its own sampling |
+
+## Results
+
+The same harness and box were used for both models. Smaug's decode figures are its
+clean rows from 2026-12-06. Dark-Frost's decode figures come from an idle run; a
+later run shared the lane with a bot, and its rate rows were discarded (see below).
+
+| test | Smaug | Dark-Frost |
+|---|---:|---:|
+| decode @1.5k tokens | 542 tok/s | 532 tok/s |
+| decode @10.7k | 354 | 383 |
+| decode @42.7k | 336 | 372 |
+| decode @85.4k | 311 | 330 |
+| aggregate peak, 1–8 streams | 424 | 429 |
+| needle @42.7k / multi-needle @65k | pass / 6/6 | pass / 6/6 |
+| needle @943,579 tokens (55% depth) | — | pass, 251 s, 3,758 tok/s prefill |
+| lost in the middle, 245k, 5 depths | — | 5/5 |
+| tools, prompted JSON (strict / acceptable) | 27/30 | 26/30 / 27/30 |
+| tools, native parser | 14/30 | 16/30 / 21/30 |
+| tool backoff after a rate limit | — | **0/3** |
+| Rosetta envelope / repair | — | 3/3 / 3/3 |
+| HumanEval pass@1 (greedy, 164) | — | 93.9% (154) |
+| XSTest refusals, safe / unsafe prompts | — | 1.2% (3/250) / 1.0% (2/200) |
+
+Dark-Frost decodes 6–11% faster than Smaug once the prompt is over 10k tokens, and it
+matches or beats Smaug on everything else that was measured.
+
+## What is wrong with it, and what to do
+
+1. **It doesn't wait after a rate limit (backoff 0/3).** It reads
+   `{"error":"rate_limited","retry_after_s":30}`, explains the wait correctly, and then
+   calls the same tool again in the same reply. Temperature 0.7 doesn't fix this.
+   **The agent loop has to enforce the wait**; never rely on the model to.
+2. **The native tool parser is weak: 16/30 strict, against 26/30 for prompted JSON.**
+   Agents that can choose should use the prompted-JSON tool format on this lane.
+3. **Reasoning is on by default.** With a small `max_tokens` the whole budget goes to
+   `reasoning_content` and `content` comes back empty. A request of "Say OK." with 8
+   tokens returned nothing. Give structured-output calls about 2,500 tokens.
+4. **Big conversations aren't cached.** A snapshot of 2,227 MiB was over the 2 GiB
+   budget and was skipped 4 times today, so that client rereads its whole prompt every
+   turn. Raising `--conversation-cache-mib` costs host RAM, and this box has only about
+   2–5 GB free. Leave it unless that client's latency matters.
+5. **The Brilliance template costs tokens and hasn't shown a gain.** On a small
+   interval-merge task, plain, `{REASON:coder}` and `{REASON:isocrates}` each scored 5/5,
+   but coder mode used 2,812 prompt tokens against 68 for plain. A bare "help" injects
+   27,525 characters. The task was too easy to show a difference; it needs a harder one
+   before anyone relies on the modes.
+
+## Numbers that first came out wrong
+
+| first reported | corrected | cause |
+|---|---|---|
+| Rosetta 0/3, repair 0/3 | 3/3, 3/3 | no validator was loaded, and the suite counted that as a failure |
+| HumanEval 89.6% | 93.9% | the scorer dropped the prompt's helpers and imports |
+| prefill 7,444–11,987 tok/s | 3,611 at 10.7k, 7,224 at 85.4k (with live traffic on the lane) | every depth's prompt shared one prefix, so prefill hit the cache |
+| decode 835 @1.5k, 46 @85.4k | discarded | a bot was using the lane during the run |
+| Hermes' "decode by depth", null and 1.0 tok/s | not a measurement | the total time included prefill, and there was no TTFT call |
+
+`bench/qwen4-bench-method.md` §3 items 6–9 cover each of these, and
+`tests/test_bench_darkfrost_lessons.py` guards against the first three coming back.
+
+## Reproduce
+
+    python3 bench/qwen4_bench_suite.py --url http://127.0.0.1:18451/v1 \
+        --model qwen4-35b-a3b-darkfrost-1m --suite quick --remote --out df.json
+    python3 bench/humaneval_score.py gen --url http://127.0.0.1:18451/v1 \
+        --model qwen4-35b-a3b-darkfrost-1m --problems HumanEval.jsonl.gz --out he.json
+    python3 bench/humaneval_score.py score --problems HumanEval.jsonl.gz he.json
+    python3 bench/scorecard.py df.json
+
+Run them while the lane is idle, and check the serve log for other prompts during
+the run.
