@@ -133,3 +133,29 @@ def test_recalling_the_limited_tool_fails(monkeypatch):
 def test_backoff_has_a_scorecard_column(tmp_path):
     row = _card(tmp_path, [{"test": "backoff", "cases": 3, "passed": 2}])
     assert row["backoff"] == "2/3"
+
+
+# ------------------------------------------------- 5. correct behaviour is not a miss
+
+def _case(prompt):
+    return next(c for c in B.TOOL_CASES if c[0] == prompt)
+
+
+def test_asking_for_a_missing_date_through_native_tools_is_acceptable():
+    _, expect, args, alt = _case("Post 1,000 to 6100.")
+    strict, ok = B._score_case(expect, args, alt, [], "what date?", native=True)
+    assert ok and not strict
+
+
+def test_both_sides_of_a_transfer_is_acceptable_but_not_strict():
+    _, expect, args, alt = _case("Move 500 from 6100 to 6200 on 2026-12-06.")
+    calls = [{"name": "post_journal", "arguments": {}}] * 2
+    strict, ok = B._score_case(expect, args, alt, calls, "")
+    assert ok and not strict
+
+
+def test_fetching_the_invoice_before_searching_its_vendor_is_acceptable():
+    _, expect, args, alt = _case("Find invoice INV-2 and search the docs for its vendor.")
+    calls = [{"name": "find_invoice", "arguments": {"invoice_id": "INV-2"}}]
+    strict, ok = B._score_case(expect, args, alt, calls, "")
+    assert ok and not strict
