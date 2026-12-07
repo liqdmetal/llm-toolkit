@@ -194,8 +194,11 @@ of them lands. VRAM went down 48 MiB. Sanity on the new head: 42.7k needle hit, 
 native tools 24/30 (30/30 acceptable), backoff 3/3. Rollback:
 `strata-1m-darkfrost.json.bak-pre-mtp-e45bb95-20261207`.
 
-The 3090 still runs the old head. On the same workload it measured 244 tok/s with a 65.3% accept rate,
-and the new head has been copied to it (md5-matched) but not switched in.
+The 3090 got the same head after the same A/B (restarted under the cron hold file): decode
+244 → 276 / 285 tok/s (+13–17%), accept rate 65.3% → 64.0% / 65.7%, and VRAM down 102 MiB. The
+old arm there was measured on a warm lane only; on the 5090, warm and fresh-restart arms
+matched. Sanity on the new head: native tools 23/30 (29/30 acceptable, same as before),
+backoff 3/3, 100k needle hit. Rollback: `strata-3090-darkfrost.json.bak-pre-mtp-e45bb95-20261207`.
 
 ## Harness fix: filler sizing
 
