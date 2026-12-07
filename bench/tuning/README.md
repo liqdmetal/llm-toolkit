@@ -1,0 +1,31 @@
+# Lane tuning scripts (Dark-Frost, 2026-12-07)
+
+These are the A/B scripts behind the "Fix applied" sections of `docs/darkfrost-5090-eval-2026-12-07.md`.
+Each one changes a single setting, restarts the lane and measures it, and leaves a `.bak-*` of the config
+behind for rollback. Paths are the lab's own; edit them for another box.
+
+| script | runs on | what it changes / measures |
+|---|---|---|
+| `prefill_ab_5090.sh <512\|auto>` | 5090, root | `--prefill`, restart via systemd, cold decode suite |
+| `prefill_ab_3090.sh <512\|auto>` | 3090, root | the same under the revival cron's hold file, plus a 115k needle |
+| `mtp_ab.py <label> [rounds]` | either box | fixed greedy workload; MTP offered/accepted and decode per request from `/metrics`. `AB_MODEL`, `AB_TEMP` |
+| `mtp_ab_3090.sh <new\|old>` | 3090, root | switches `--mtp` between the old and the `-e45bb95` drafter, restarts, runs `mtp_ab.py` twice |
+| `deep_current.py` | 5090 | cold decode at 57k/219k/539k plus 4 concurrent 108k requests (needs the fixed suite) |
+| `deep_auto.sh` | 5090 | deep needles on `--prefill auto` with a VRAM sampler |
+
+## Results
+
+| change | 5090 | 3090 |
+|---|---|---|
+| `--prefill 512 → auto` | prefill 7.5k → 14.2k tok/s; 943k needle 251 → 143 s | 3.5k → 5.4k tok/s |
+| MTP head → `e45bb95` (Blackfrost `0064976a`) | decode 452 → 514-526 tok/s | 244 → 276-285 tok/s |
+| temperature 0.8 vs greedy (new head) | 501 vs 527 tok/s, accept rate 62% vs 66% | not run |
+
+## Method notes
+
+- Every prompt opens with a unique tag, so the conversation cache can't serve it.
+- `/metrics` keeps only the last 12 requests, so `mtp_ab.py` reads the newest entry after each call, and
+  matches it by `completion_tokens`. A mismatch counts as foreign traffic, and that request is dropped.
+- Run both arms after a restart, or check that warm and fresh agree. On the 5090 they did: 452 / 452 / 452.
+- The MTP drafter is converted from shard 1 with Strata's `terminal/tools/qwen4_mtp_rt.py --experts q4_0`
+  (`blk.40` is native Q4_0, so the conversion takes about 4 s).

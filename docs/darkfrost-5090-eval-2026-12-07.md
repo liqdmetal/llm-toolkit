@@ -200,6 +200,10 @@ old arm there was measured on a warm lane only; on the 5090, warm and fresh-rest
 matched. Sanity on the new head: native tools 23/30 (29/30 acceptable, same as before),
 backoff 3/3, 100k needle hit. Rollback: `strata-3090-darkfrost.json.bak-pre-mtp-e45bb95-20261207`.
 
+Temperature 0.8, which Blackfrost-AI recommends, on the new head (same workload): 501 tok/s
+pooled with a 62.0% accept rate, against 527 tok/s and 66.2% greedy in the back-to-back reference run.
+MTP keeps working when the request sends its own sampling, and 0.8 costs about 5% speed.
+
 ## Deep context on the current config (2026-12-07)
 
 Hermes' deep rows were measured before both fixes. They were re-run cold (every prompt tagged) on the
