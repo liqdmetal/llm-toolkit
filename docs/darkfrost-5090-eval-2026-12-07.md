@@ -66,6 +66,32 @@ matches or beats Smaug on everything else that was measured.
    27,525 characters. The task was too easy to show a difference; it needs a harder one
    before anyone relies on the modes.
 
+## Fix applied: tool rules in the chat template (2026-12-07)
+
+On both cards (they run the same template), four "Tool rules" lines now sit inside the
+`render_tools` macro of `chat_template.jinja`. That means they reach every request that
+sends native `tools`, and plain chat is unchanged. The rules:
+- call a tool only when the request names or clearly implies its action;
+- don't guess a missing argument, ask for it;
+- call both tools, in order, when two are genuinely needed;
+- after `rate_limited`, a 429 or a `retry_after_s`, call no tool again in that reply.
+
+The wording is general on purpose. A first version tuned to the bench's accounting
+cases scored 23/30 native through a system prompt; the general one scores 24/30.
+
+| | before | after (5090) | after (3090) |
+|---|---:|---:|---:|
+| native tools (strict / acceptable) | 16/30 / 21/30 | **24/30 / 27/30** | **23/30 / 26/30** |
+| backoff after a rate limit | 0/3 | **3/3** | **3/3** |
+| prompted-JSON tools (sends no `tools`, so it can't see the rules) | 26/30 | 26/30 | 27/30 |
+
+Rollback: on each card, restore `chat_template.jinja.bak-pre-toolrules-20261207` beside
+the template and restart the lane. The two templates have the same md5 (`657f5bc5…`).
+
+This fixes items 1 and 2 under "What is wrong with it" for clients that use native
+tools. An agent loop should still enforce `retry_after` itself: the rule makes the
+model wait, but it can't guarantee that it will.
+
 ## Numbers that first came out wrong
 
 | first reported | corrected | cause |
