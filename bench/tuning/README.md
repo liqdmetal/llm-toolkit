@@ -35,6 +35,10 @@ behind for rollback. Paths are the lab's own; edit them for another box.
   matches it by `completion_tokens`. A mismatch counts as foreign traffic, and that request is dropped.
 - `AB_WORKLOAD=edit` switches `mtp_ab.py` to the copy-heavy workload; lookup drafts dominate there, MTP drafts on the general one. Tune on both.
 - The first run after a restart sometimes stalls. Read the second run, or the median.
+- That happened on 3 of 27 restarts of the 5090 lane (first 4-7 requests at 100-230 tok/s, gone within 35 s). Cause not proven.
+- Time decode from `/metrics` (`decode_tok_s`). A client timer also counts the wait behind other clients' prompts.
+- `stall_probe.py <label> [BIG] [N_AFTER]` sends a cold big prompt between short requests. It found the
+  3090 stall: the SSD spill tier on a SATA disk, fixed with `--conversation-spill-mib 0`.
 - Run both arms after a restart, or check that warm and fresh agree. On the 5090 they did: 452 / 452 / 452.
 - The MTP drafter is converted from shard 1 with Strata's `terminal/tools/qwen4_mtp_rt.py --experts q4_0`
   (`blk.40` is native Q4_0, so the conversion takes about 4 s).

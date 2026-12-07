@@ -340,6 +340,45 @@ the output is, and the same-workload MTP A/B above is the controlled comparison.
 queue on one lane; prefill auto just makes the queue drain faster. No foreign traffic hit the lane
 during the run (checked against `/metrics`). Raw rows: `bench/2026-12-07-5090-darkfrost-deep-current.json`.
 
+## Stalls: one fixed, one a timing artifact, one open (2026-12-07)
+
+Three different things looked like "the lane stalls".
+
+**3090: the SSD spill tier (fixed).** The conversation cache wrote evicted conversations to disk.
+On this box that disk is a SATA SSD, and the engine reads experts from the same disk. The request
+log shows `spilled 98363 tokens ... in 20781.6 ms` next to a request decoding at 12.7 tok/s for 20 s.
+
+| 3090 spill tier, today's log | |
+|---|---|
+| spills | 84 |
+| average / longest | 5 s / 23.5 s |
+| over 2 s | 53 |
+| read back later | 2 |
+| stall after a 1.5k-20k prompt | none |
+| stall after a 34k / 60k prompt | 4 s / 20 s |
+
+Fix: `--conversation-spill-mib 0`. Four 60k probes in a row then gave 202-210 tok/s on the next
+request, with no spill lines. The RAM tier (1,536 MiB) stays on. The 5090 keeps its spill tier: on
+NVMe the 310 spills averaged 0.2 s (longest 3.2 s) and 92 were read back.
+
+**5090: "31 tok/s at 131k" was queue wait.** The engine serves one request at a time. My client
+timer included 7.4 s spent waiting behind another client's 84,957-token prompt. The engine's own
+figure for that request was 408 tok/s. Read `decode_tok_s` from `/metrics`, not a wall-clock timer,
+when anything else can reach the lane.
+
+**5090: slow first requests after some restarts (open).** Of 27 restarts today with enough traffic
+to judge, 3 began with 4-7 requests at 100-230 tok/s, then recovered within 14-34 s of `ready`.
+The other 24 were at full speed from the first request. It never appeared mid-session: after reads
+of 30k tokens and more, the next request's median was 588 tok/s (n=18).
+
+- Two of the three slow starts also loaded experts slowly (1.05 and 2.41 GiB/s against the usual 4.2).
+- The host has 31.7 GiB of RAM and the engine holds 22 GiB of it, with 1.8 GiB of other processes in swap.
+- That points at host memory pressure during the restart. It is not proven: the box keeps no
+  memory or disk history, and the test needs restarts on a lane that was in use.
+
+`bench/tuning/stall_probe.py` reproduces the first two: short requests, one cold big prompt, then
+short requests with the engine's decode rate and the seconds since the big prompt.
+
 ## Harness fix: filler sizing
 
 `doc_tokens()` undershot by about 3×: a "131,072" target was 42.7k tokens, and the deep
