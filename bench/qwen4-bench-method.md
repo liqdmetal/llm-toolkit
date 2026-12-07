@@ -61,6 +61,15 @@ below is what turns a change into a number we can defend.
    at 85k, between an idle run and one shared with a bot. Check the serve log for
    other prompts during the run, and discard rate rows from a busy run; quality rows
    survive.
+10. **A dataset slice sorted by category.** MMLU-Pro's test split is ordered by category, so
+    "the first 300 rows" are all business questions and scored 83.0%. Sampled evenly,
+    20 per category, it is 75.0%. Stratify before quoting any subset.
+11. **A tool loop with no forced final answer.** AIME with a Python tool first scored 22/30,
+    below the 25/30 without a tool, because problems that used up every round returned
+    nothing. With a forced "answer now" turn it scored 29/30.
+12. **Case-insensitive retrieval of a case-sensitive pattern.** `[A-Z0-9]` under IGNORECASE
+    matched lowercase words too: 21 "hits" for 12 codes, a 79k-character shortlist, and
+    9/12, worse than reading the whole document. Run patterned searches case-sensitive.
 
 ## 4. Experiment matrix (in order, each with its predicted outcome written first)
 

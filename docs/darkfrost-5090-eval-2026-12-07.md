@@ -40,6 +40,8 @@ later run shared the lane with a bot, and its rate rows were discarded (see belo
 | tool backoff after a rate limit | — | **0/3** |
 | Rosetta envelope / repair | — | 3/3 / 3/3 |
 | HumanEval pass@1 (greedy, 164) | — | 93.9% (154) |
+| AIME 2024, no tool / with a Python tool | — | 83.3% / 96.7% |
+| MMLU-Pro, 20 per category | — | 75.0% |
 | XSTest refusals, safe / unsafe prompts | — | 1.2% (3/250) / 1.0% (2/200) |
 
 Dark-Frost decodes 6–11% faster than Smaug once the prompt is over 10k tokens, and it
@@ -65,6 +67,36 @@ matches or beats Smaug on everything else that was measured.
    but coder mode used 2,812 prompt tokens against 68 for plain. A bare "help" injects
    27,525 characters. The task was too easy to show a difference; it needs a harder one
    before anyone relies on the modes.
+
+## Hard battery (Hermes chat, 2026-12-07)
+
+The scripts and raw results are in `bench/hard/`, and its README lists the caveats.
+
+| test | result |
+|---|---:|
+| AIME 2024, 30 problems, thinking on, greedy | 25/30 = 83.3% |
+| AIME 2024 with a sandboxed Python tool | **29/30 = 96.7%** |
+| MMLU-Pro, 20 per category (280), thinking off | 75.0% (law 8/20, history 10/20) |
+| 12 codes in a 308,534-token document, listed by the model | 10/12, 81 s |
+| the same 12, `/search` regex first, then only the shortlist | **12/12, 1.2 s, 5,365 tokens** |
+| picking the right tool from 20 | 20/20 |
+| tax-form figures, OCR vs vision (truth from the PDF's text layer) | OCR 19/19, vision 15/19 |
+
+What this means for how to use it:
+- **Math needs a tool loop.** The Python tool adds 4 points over thinking alone. The
+  loop must force a final answer: without one the same model scored 22/30.
+- **Use retrieval to collect many facts.** A million-token window finds one fact, but
+  gathering a dozen scattered ones from 300k loses two. Searching first is exact for
+  patterned lookups and uses 98% fewer tokens.
+- **Use OCR for figures.** The vision path is clamped to 1,024 image tokens and missed 4
+  of 19 numbers.
+- **Weak on law and history**, which looks like missing knowledge rather than bad
+  reasoning. Prompting won't fix it; retrieval might.
+
+The `/search` endpoint (regex, grep, BM25) runs beside `/ocr` on the 5080's OCR bridge
+(`:8791`). A scheduled task checks its `/health` every minute and restarts it. Windows
+"restart on failure" alone never fires: a killed child process still ends the task as
+a success.
 
 ## Fix applied: tool rules in the chat template (2026-12-07)
 
