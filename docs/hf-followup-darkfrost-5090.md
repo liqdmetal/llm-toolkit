@@ -43,6 +43,9 @@ I ran each benchmark once greedy and three times at 0.8:
 | HumanEval (164) | 156 | 157 / 156 / 155 |
 | AIME 2024 (30) | 25 | 24 / 26 / 25 |
 
+(HumanEval greedy is 156 here and 154 in the correction above because the two runs used different
+system prompts; the model is the same.)
+
 Same totals, different misses: one AIME problem that greedy always gets wrong was solved in all three
 0.8 runs, while each 0.8 run dropped one to three others. So 0.8 doesn't cost accuracy. MTP keeps
 working with it too, at about 5% less speed (501 against 527 tok/s). Tool calls held at 0.7 (12/12 over
