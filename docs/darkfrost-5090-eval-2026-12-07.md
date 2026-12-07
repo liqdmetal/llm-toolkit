@@ -157,6 +157,21 @@ exact, and multi-needle was 6/6. Roll back by restoring
 `bench/qwen4-bench-method.md` §3 items 6–9 cover each of these, and
 `tests/test_bench_darkfrost_lessons.py` guards against the first three coming back.
 
+The 3090 lane (128k window, 21.6 of 24.5 GB VRAM) got the same change after the same A/B,
+run under the revival cron's hold file:
+
+| prompt | TTFT @512 | TTFT @auto | prefill tok/s |
+|---:|---:|---:|---:|
+| 10.7k | 3.04 s | 2.01 s | 3.5k → 5.3k |
+| 42.7k | 12.15 s | 7.84 s | 3.5k → 5.4k |
+| 85.4k | 25.13 s | 15.93 s | 3.4k → 5.4k |
+| 115k needle | 36.1 s wall | 22.9 s wall | hit on both |
+
+VRAM went from 21,660 to 21,744 MiB. Decode at 10.7k and 42.7k matched across the two arms
+(212/219, 202/199 tok/s). The 512 arm's 85.4k decode, 20 tok/s, is an outlier against
+193 on `auto`. It is not attributed to prefill; the lane is shared with Rosetta and a bot,
+and other traffic during that one row is the likely cause, though it was not verified. Rollback: `strata-3090-darkfrost.json.bak-pre-prefill-ab-20261207`.
+
 ## Harness fix: filler sizing
 
 `doc_tokens()` undershot by about 3×: a "131,072" target was 42.7k tokens, and the deep
