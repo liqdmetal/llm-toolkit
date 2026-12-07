@@ -36,9 +36,17 @@ about 25% more often, and the same share of those drafts land. It also uses slig
 needle, tools and rate-limit tests are unchanged.
 
 **2. Temperature 0.8, as you suggested**
-MTP keeps working when a request sends its own sampling: 501 tok/s at 0.8 against 527 greedy on the
-same workload, with acceptance at 62% against 66%. So 0.8 costs about 5% speed. Tool calls held at 0.7
-(12/12 over three runs).
+I ran each benchmark once greedy and three times at 0.8:
+
+| | greedy | 0.8 (three runs) |
+|---|---:|---:|
+| HumanEval (164) | 156 | 157 / 156 / 155 |
+| AIME 2024 (30) | 25 | 24 / 26 / 25 |
+
+Same totals, different misses: one AIME problem that greedy always gets wrong was solved in all three
+0.8 runs, while each 0.8 run dropped one to three others. So 0.8 doesn't cost accuracy. MTP keeps
+working with it too, at about 5% less speed (501 against 527 tok/s). Tool calls held at 0.7 (12/12 over
+three runs).
 
 **3. Prefill: bigger chunks, 2-2.4x faster**
 Strata's `--prefill auto` (chunks up to 32k, instead of 512):

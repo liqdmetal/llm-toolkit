@@ -72,7 +72,7 @@ def run_one(src, timeout=15):
 def gen(a):
     out = []
     for i, p in enumerate(load_problems(a.problems)):
-        body = {"model": a.model, "max_tokens": a.max_tokens, "temperature": 0,
+        body = {"model": a.model, "max_tokens": a.max_tokens, "temperature": a.temperature,
                 "messages": [{"role": "system", "content": SYSTEM},
                              {"role": "user", "content": p["prompt"]}]}
         req = urllib.request.Request(a.url.rstrip("/") + "/chat/completions",
@@ -120,6 +120,8 @@ def main():
     g.add_argument("--model", required=True)
     g.add_argument("--problems", required=True)
     g.add_argument("--max-tokens", type=int, default=1500)
+    g.add_argument("--temperature", type=float, default=0.0,
+                   help="0 = greedy (the published number); >0 samples, so repeat the run")
     g.add_argument("--out", required=True)
     s = sub.add_parser("score")
     s.add_argument("--problems", required=True)

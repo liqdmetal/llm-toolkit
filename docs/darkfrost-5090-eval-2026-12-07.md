@@ -229,6 +229,32 @@ config was restored unchanged.
 first runs were not affected. This looks like a warm-up stall after restart, not a setting effect;
 it has not been chased down. Raw log: `bench/2026-12-07-5090-darkfrost-spec-sweep.log`.
 
+## Temperature 0.8 vs greedy: same scores, different misses (2026-12-07)
+
+Blackfrost-AI recommends temperature 0.7-0.9. Sampling is random, so each benchmark ran once
+greedy and three times at 0.8 (`bench/hard/temp_ab.py`, new MTP head, prefill auto):
+
+| benchmark | greedy | 0.8, three runs | mean at 0.8 |
+|---|---:|---:|---:|
+| HumanEval pass@1 (164) | 156 | 157 / 156 / 155 | 156.0 |
+| AIME 2024 (30, thinking on) | 25 | 24 / 26 / 25 | 25.0 |
+
+The totals do not move, but the misses do. Each 0.8 run fails 3-5 HumanEval problems that
+greedy passes, and passes about as many that greedy fails. On AIME, problem 2024-II-13 is missed
+by greedy and solved in all three 0.8 runs, while each 0.8 run drops 1-3 problems greedy gets.
+So 0.8 buys variety, not accuracy, and costs about 5% decode speed (see the MTP section). Greedy
+stays the lane default; 0.8 is a per-request choice.
+
+Two cross-checks fall out of the greedy arms:
+- AIME greedy reproduces exactly on the new MTP head: 25/30 with the same 3,659 average tokens,
+  in 203 s instead of 242 s. The drafter changes speed, not answers.
+- HumanEval greedy is 156 here against the 154 reported above. The completions are different
+  ones: the 154 was scored from generations made in the Hermes chat with its own prompt, and this
+  run used `humaneval_score.py gen` with the toolkit's system prompt. The two fail sets share only
+  2 problems. Read both as "about 94-95%, prompt-dependent"; neither is a model change.
+
+Raw rows: `bench/hard/2026-12-07-5090-darkfrost-temp_ab.json`.
+
 ## Deep context on the current config (2026-12-07)
 
 Hermes' deep rows were measured before both fixes. They were re-run cold (every prompt tagged) on the
