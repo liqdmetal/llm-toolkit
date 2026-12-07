@@ -137,21 +137,25 @@ def t_decode(url, model, ctx, out_tokens=256):
     r = chat(url, model, prompt, max_tokens=out_tokens)
     if "error" in r:
         return {"test": "decode", "ctx_target": ctx, "error": r["error"]}
-    # A decode window shorter than 0.25 s is a difference of two timer reads, not a
-    # measurement: at 1,487 tokens this reported 4,826 tok/s, ~3.4x the card's
-    # memory-bandwidth bound. Re-run longer, and if the window is still too small,
-    # report the row as unmeasurable rather than printing a number.
-    window = r["wall"] - ttft
+    # Two different regimes, and they need different arithmetic:
+    #   wall >  ttft -> the prompt was reprocessed; decode window is wall - ttft
+    #   wall <= ttft -> the prefix cache was hit, so wall IS the decode time
+    # A window under 0.25 s is a difference of two timer reads, not a measurement: at
+    # 1,487 tokens the old code reported 4,826 tok/s, ~3.4x the card's bandwidth bound.
+    def window_of(resp):
+        return resp["wall"] if resp["wall"] <= ttft else resp["wall"] - ttft
+    window = window_of(r)
     if window < 0.25:
         r = chat(url, model, prompt, max_tokens=max(1024, out_tokens * 4))
         if "error" in r:
             return {"test": "decode", "ctx_target": ctx, "error": r["error"]}
-        window = r["wall"] - ttft
+        window = window_of(r)
     noise = window < 0.25
     dec = (r["completion_tokens"] / window) if not noise else None
     return {"test": "decode", "ctx_target": ctx, "prompt_tokens": r["prompt_tokens"],
             "completion_tokens": r["completion_tokens"], "ttft_s": round(ttft, 2),
-            "wall_s": round(r["wall"], 2), "decode_tok_s": round(dec, 1) if dec else None,
+            "wall_s": round(r["wall"], 2), "decode_window_s": round(window, 2),
+            "decode_tok_s": round(dec, 1) if dec else None,
             "unmeasurable": noise,
             "prefill_cached": r["wall"] <= ttft,
             "prefill_tok_s": round(r["prompt_tokens"] / ttft, 0)}
