@@ -204,6 +204,31 @@ Temperature 0.8, which Blackfrost-AI recommends, on the new head (same workload)
 pooled with a 62.0% accept rate, against 527 tok/s and 66.2% greedy in the back-to-back reference run.
 MTP keeps working when the request sends its own sampling, and 0.8 costs about 5% speed.
 
+## Drafter sweep on the new head: no change (2026-12-07)
+
+The new head is more confident, so `--spec` (drafts per check) and `--spec-min-p` (the
+confidence a draft needs to extend the window) were swept on the 5090. Same workload as the
+MTP A/B, one restart per point, two runs each:
+
+| `--spec` | `--spec-min-p` | decode tok/s (run a / b) | MTP accept rate |
+|---:|---:|---:|---:|
+| 4 | 0.20 | 519 / 513 | 62% |
+| **4** | **0.35 (live)** | 511 / 522 | 64% |
+| 4 | 0.50 | 518 / 521 | 71% |
+| 4 | 0.65 | 275* / 525 | 79% |
+| 5 | 0.35 | 280* / 476 | 57% |
+| 6 | 0.35 | 467 / 464 | 52% |
+
+With `--spec 4`, every min-p from 0.2 to 0.65 lands at 511-525 tok/s: a higher gate offers fewer
+drafts and more of them land, and the two effects cancel. Wider windows are slower (476 at 5, 465 at 6)
+because the extra drafts are mostly rejected. The live setting already sits on the plateau, so the
+config was restored unchanged.
+
+\* Two first-runs-after-restart came out at half the pooled rate with a normal median (445 and
+374 tok/s): a few requests stalled, and the second run on the same setting was normal. Four other
+first runs were not affected. This looks like a warm-up stall after restart, not a setting effect;
+it has not been chased down. Raw log: `bench/2026-12-07-5090-darkfrost-spec-sweep.log`.
+
 ## Deep context on the current config (2026-12-07)
 
 Hermes' deep rows were measured before both fixes. They were re-run cold (every prompt tagged) on the

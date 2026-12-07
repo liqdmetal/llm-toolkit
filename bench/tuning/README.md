@@ -10,6 +10,7 @@ behind for rollback. Paths are the lab's own; edit them for another box.
 | `prefill_ab_3090.sh <512\|auto>` | 3090, root | the same under the revival cron's hold file, plus a 115k needle |
 | `mtp_ab.py <label> [rounds]` | either box | fixed greedy workload; MTP offered/accepted and decode per request from `/metrics`. `AB_MODEL`, `AB_TEMP` |
 | `mtp_ab_3090.sh <new\|old>` | 3090, root | switches `--mtp` between the old and the `-e45bb95` drafter, restarts, runs `mtp_ab.py` twice |
+| `spec_sweep_5090.sh "4:0.35 5:0.35 ..."` | 5090, root | sweeps `--spec` / `--spec-min-p`, one restart per point, `mtp_ab.py` twice each |
 | `deep_current.py` | 5090 | cold decode at 57k/219k/539k plus 4 concurrent 108k requests (needs the fixed suite) |
 | `deep_auto.sh` | 5090 | deep needles on `--prefill auto` with a VRAM sampler |
 
@@ -19,6 +20,7 @@ behind for rollback. Paths are the lab's own; edit them for another box.
 |---|---|---|
 | `--prefill 512 → auto` | prefill 7.5k → 14.2k tok/s; 943k needle 251 → 143 s | 3.5k → 5.4k tok/s |
 | MTP head → `e45bb95` (Blackfrost `0064976a`) | decode 452 → 514-526 tok/s | 244 → 276-285 tok/s |
+| `--spec` 4/5/6, `--spec-min-p` 0.2-0.65 (new head) | plateau at 511-525 tok/s for spec 4; 5 and 6 are slower; kept 4 / 0.35 | not run |
 | temperature 0.8 vs greedy (new head) | 501 vs 527 tok/s, accept rate 62% vs 66% | not run |
 
 ## Method notes
