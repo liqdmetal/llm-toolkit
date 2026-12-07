@@ -200,6 +200,25 @@ old arm there was measured on a warm lane only; on the 5090, warm and fresh-rest
 matched. Sanity on the new head: native tools 23/30 (29/30 acceptable, same as before),
 backoff 3/3, 100k needle hit. Rollback: `strata-3090-darkfrost.json.bak-pre-mtp-e45bb95-20261207`.
 
+## Deep context on the current config (2026-12-07)
+
+Hermes' deep rows were measured before both fixes. They were re-run cold (every prompt tagged) on the
+current 5090 config:
+
+| | old config (Hermes, prefill 512, old MTP) | current (prefill auto, MTP e45bb95) |
+|---|---|---|
+| cold prefill @57k | 5.9k tok/s | **14.0k tok/s** (TTFT 4.1 s) |
+| cold prefill @219k | 5.7k tok/s | **13.0k tok/s** (TTFT 16.8 s) |
+| cold prefill @539k | 4.2k tok/s (127.5 s) | **10.5k tok/s** (51.1 s) |
+| decode @539k | 236 tok/s (engine log 335; 140 tokens, 74% drafts accepted) | 198 tok/s client / 216 engine (256 tokens, 58% accepted) |
+| 4 concurrent ~108k requests | 77.3 s wall, serialized | **42.0 s** wall, still serialized (TTFTs 8 / 16 / 24 / 41 s) |
+
+Prefill is about 2.4× faster at every depth. The two decode @539k rows are not a like-for-like pair:
+different prompts and outputs, so different MTP acceptance. Decode at depth tracks how predictable
+the output is, and the same-workload MTP A/B above is the controlled comparison. Long prompts still
+queue on one lane; prefill auto just makes the queue drain faster. No foreign traffic hit the lane
+during the run (checked against `/metrics`). Raw rows: `bench/2026-12-07-5090-darkfrost-deep-current.json`.
+
 ## Harness fix: filler sizing
 
 `doc_tokens()` undershot by about 3×: a "131,072" target was 42.7k tokens, and the deep

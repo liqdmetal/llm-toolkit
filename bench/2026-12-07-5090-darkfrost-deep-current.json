@@ -1,0 +1,55 @@
+{
+ "decode": [
+  {
+   "prompt_tokens": 57066,
+   "ttft_s": 4.07,
+   "prefill_tok_s": 14008.0,
+   "decode_tok_s": 382.1,
+   "error": null,
+   "foreign_requests": 1,
+   "vram_mib": 29035
+  },
+  {
+   "prompt_tokens": 219060,
+   "ttft_s": 16.81,
+   "prefill_tok_s": 13030.0,
+   "decode_tok_s": 323.8,
+   "error": null,
+   "foreign_requests": 1,
+   "vram_mib": 29035
+  },
+  {
+   "prompt_tokens": 539049,
+   "ttft_s": 51.33,
+   "prefill_tok_s": 10501.0,
+   "decode_tok_s": 198.1,
+   "error": null,
+   "foreign_requests": 1,
+   "vram_mib": 29035
+  }
+ ],
+ "concurrency": {
+  "streams": 4,
+  "wall_s": 42.0,
+  "foreign_requests": 4,
+  "prompt_tokens": [
+   108051,
+   108051,
+   108050,
+   108049
+  ],
+  "ttft_s": [
+   15.9,
+   24.3,
+   8.1,
+   41.3
+  ],
+  "decode_tok_s": [
+   272.8,
+   27.7,
+   616.0,
+   361.7
+  ],
+  "vram_mib": 29035
+ }
+}
