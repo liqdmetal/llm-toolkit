@@ -172,6 +172,31 @@ VRAM went from 21,660 to 21,744 MiB. Decode at 10.7k and 42.7k matched across th
 193 on `auto`. It is not attributed to prefill; the lane is shared with Rosetta and a bot,
 and other traffic during that one row is the likely cause, though it was not verified. Rollback: `strata-3090-darkfrost.json.bak-pre-prefill-ab-20261207`.
 
+## Fix applied: updated MTP head (2026-12-07)
+
+Blackfrost-AI commit `0064976a` (17:09 UTC) replaced shard 1 with Qwen's official MTP update
+`e45bb95`. Only `blk.40.*` changed; per their notes the other 881 tensors are byte-identical.
+The new head was converted with `qwen4_mtp_rt.py --experts q4_0` (native Q4_0, 4 s) to
+`MTP/rt-q4_0-darkfrost-e45bb95`.
+
+A/B on the 5090: 8 fixed prompts × 2 (code, prose, math, JSON, bash, a table, translation),
+greedy, 384 max tokens, each prompt tagged so it's cold, per-request counts read from `/metrics`:
+
+| drafter | runs | decode tok/s (pooled) | MTP accept rate | MTP drafts accepted |
+|---|---|---:|---:|---:|
+| old head, warm lane | old-a | 451.8 | 65.5% | 2,627 |
+| old head, fresh restart | old-b / old-c | 452.2 / 451.5 | 65.8% / 64.3% | 2,565 / 2,480 |
+| **new head `e45bb95`** | new-a / new-b | **514.4 / 526.1** | 65.4% / 65.6% | 3,325 / 3,253 |
+
+Decode is up 14–16%. The acceptance *rate* is the same: the new head clears the
+`--spec-min-p 0.35` gate more often, so it offers about 25% more drafts, and the same share
+of them lands. VRAM went down 48 MiB. Sanity on the new head: 42.7k needle hit, multi-needle 6/6,
+native tools 24/30 (30/30 acceptable), backoff 3/3. Rollback:
+`strata-1m-darkfrost.json.bak-pre-mtp-e45bb95-20261207`.
+
+The 3090 still runs the old head. On the same workload it measured 244 tok/s with a 65.3% accept rate,
+and the new head has been copied to it (md5-matched) but not switched in.
+
 ## Harness fix: filler sizing
 
 `doc_tokens()` undershot by about 3×: a "131,072" target was 42.7k tokens, and the deep
