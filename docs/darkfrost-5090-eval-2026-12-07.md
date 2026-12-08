@@ -373,8 +373,35 @@ of 30k tokens and more, the next request's median was 588 tok/s (n=18).
 
 - Two of the three slow starts also loaded experts slowly (1.05 and 2.41 GiB/s against the usual 4.2).
 - The host has 31.7 GiB of RAM and the engine holds 22 GiB of it, with 1.8 GiB of other processes in swap.
-- That points at host memory pressure during the restart. It is not proven: the box keeps no
-  memory or disk history, and the test needs restarts on a lane that was in use.
+- That pointed at host memory pressure during the restart. The restart test below rules it out.
+
+**Update, 23:46-00:06: it is memory compaction, not memory pressure.** `bench/tuning/restart_probe.py`
+restarted the lane 20 times with `/proc/vmstat` and `/proc/meminfo` read around each start; the last
+12 also had `top` and `nvidia-smi` sampled every second.
+
+| 20 restarts, stock settings | |
+|---|---|
+| normal: experts load at 4.1-4.6 GiB/s, ready in 10 s, first request 460-520 tok/s | 18 |
+| slow decode: load 2.67 GiB/s, 128 tok/s for 28 s, still 150-320 tok/s at 40 s | 1 |
+| slow load only: load 1.16 GiB/s, ready in 24.6 s, decode normal | 1 |
+
+- Memory pressure is ruled out. On the slow starts `MemAvailable` (5.2 GiB), swap (13.6 GiB free)
+  and the swap and reclaim counters matched the fast starts.
+- During the slow load `kcompactd0` ran at up to 100% of a core while the GPU sat idle at 68 W.
+  THP is `always` and `vm.nr_hugepages` is 0, so the kernel compacts memory to back the 16.25 GiB
+  expert arena. The engine log says the same: `MAP_HUGETLB unavailable (needed 8321 2 MiB pages)`.
+- `kcompactd0` sits on CPU 3 at nice 0. The engine pins its workers to CPUs 1-7 at nice +5. A
+  starved worker would explain the slow decode; that link is inferred, not observed (the one slow
+  decode came before the per-second sampling was on).
+
+Trial fix, runtime only (gone at reboot):
+
+- `vm.nr_hugepages=8400` (16.4 GiB). The engine then logs `expert arena: ... hugetlb 2 MB pages`.
+- `STRATA_ARENA_RAM_WAIT_S=0` in `/run/systemd/system/strata-qwen4-1m.service.d/hugetlb-test.conf`.
+  Without it the engine waits 20 s at each start, because `MemAvailable` does not count the pool.
+- 6 starts so far: load 3.94-4.22 GiB/s, ready in 10.2-10.8 s, first request 462-518 tok/s.
+- Not proven. At 2 slow starts in 20, six clean ones happen by chance about half the time. The run
+  stopped at 00:06 when Hermes's night bench took the lane (Smaug A/B, then its speed sweep).
 
 `bench/tuning/stall_probe.py` reproduces the first two: short requests, one cold big prompt, then
 short requests with the engine's decode rate and the seconds since the big prompt.
