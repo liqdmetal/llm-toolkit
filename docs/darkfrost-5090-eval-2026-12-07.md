@@ -379,6 +379,32 @@ of 30k tokens and more, the next request's median was 588 tok/s (n=18).
 `bench/tuning/stall_probe.py` reproduces the first two: short requests, one cold big prompt, then
 short requests with the engine's decode rate and the seconds since the big prompt.
 
+## qwen4_fast and the DFlash2 drafter on the 3090: no gain (2026-12-07)
+
+[chenwainuo/qwen4_fast](https://github.com/chenwainuo/qwen4_fast) (commit `3b5085e`) is a standalone C++/CUDA
+engine for Qwen4-35B-A3B with the DFlash2 drafter. Tested on the 3090 with its own four-prompt board
+(256 new tokens, thinking off, greedy), each prompt prefixed with a unique tag on our lane.
+
+| Decode tok/s, 3090 | prose | code | JSON | edit |
+|---|---|---|---|---|
+| Our lane, Dark-Frost IQ4_XS, MTP (live config) | 281 | 370 | 402 | 514 |
+| Our lane, Dark-Frost IQ4_XS, DFlash2 in place of MTP | 198 | 323 | 307 | 518 |
+| qwen4_fast, its reference GSQ-RCO IQ3_XXS, DFlash2 | 210 | 389 | 327 | 638 |
+| qwen4_fast, same model, no drafting | 165 | 165 | 165 | 164 |
+| qwen4_fast, Dark-Frost IQ4_XS | garbage output | | | |
+
+- Our rows are the median of 3 runs from the engine log; the qwen4_fast rows are one run each.
+- **Dark-Frost does not run in qwen4_fast.** It packs and loads (all 10,240 experts in VRAM, 22.1 GiB),
+  then emits a stream of token 0. The stock build also died on the first prompt with `CUBLAS ERROR
+  engine_iq.cu:561 status=14`; a 256 MiB cuBLAS workspace got past that. Cause of the bad output not found.
+- **On the model it does run, it is not faster than our lane** on prose or JSON, about level on code, and
+  24% faster on the copy-heavy edit. That model is a 3-bit quant, smaller than ours.
+- **DFlash2 inside our own engine is slower than MTP on Dark-Frost** for prose (-30%), code (-13%) and
+  JSON (-24%), and level on the edit. Flags: `--draft dflash2 --draft-model df2-q4sel.pack --draft-tap
+  block-input --draft-conf 0.35 --spec 8 --draft-cap 64`, MTP flags removed. One flag set, not tuned.
+- The lane's config is unchanged (byte-identical to `.bak-pre-df2-20261207`).
+- Not tested: HumanEval scores, long context, the 5090 FP4/FP6 path (needs unquantised weights).
+
 ## Harness fix: filler sizing
 
 `doc_tokens()` undershot by about 3×: a "131,072" target was 42.7k tokens, and the deep
