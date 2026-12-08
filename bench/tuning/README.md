@@ -40,7 +40,7 @@ behind for rollback. Paths are the lab's own; edit them for another box.
 - The first run after a restart sometimes stalls. Read the second run, or the median.
 - That happened on 3 of 27 restarts of the 5090 lane (first 4-7 requests at 100-230 tok/s, gone within 35 s). Cause not proven.
 - Time decode from `/metrics` (`decode_tok_s`). A client timer also counts the wait behind other clients' prompts.
-- `restart_probe.py [N] [WINDOW]` restarts the lane N times and logs decode rate with swap and reclaim counters, for the 5090 slow starts. 20 restarts on 2026-12-07: 2 slow, memory pressure ruled out, kernel compaction for the expert arena implicated; a hugetlb pool (`vm.nr_hugepages=8400`) is on trial.
+- `restart_probe.py [N] [WINDOW]` restarts the lane N times and logs decode rate with swap and reclaim counters, for the 5090 slow starts. 20 restarts on 2026-12-07: 2 slow, memory pressure ruled out, kernel compaction for the expert arena suspected. A hugetlb pool (`vm.nr_hugepages=8400`) did not fix it: 2 slow loads and 1 slow decode in 35 starts on the pool. Cause still open.
 - `contend_probe.py <label> [BIG] [REPS]` times a short request alone, two at once, and one sent 1 s after a cold big prompt.
 - `interleave_probe.py <label> [BIG] [SMALL] [K,K,..]` checks that a long conversation is still cached after K small one-shot prompts. Check the engine log for other clients' traffic during the run.
 - `stall_probe.py <label> [BIG] [N_AFTER]` sends a cold big prompt between short requests. It found the

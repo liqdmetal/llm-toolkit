@@ -375,7 +375,7 @@ of 30k tokens and more, the next request's median was 588 tok/s (n=18).
 - The host has 31.7 GiB of RAM and the engine holds 22 GiB of it, with 1.8 GiB of other processes in swap.
 - That pointed at host memory pressure during the restart. The restart test below rules it out.
 
-**Update, 23:46-00:06: it is memory compaction, not memory pressure.** `bench/tuning/restart_probe.py`
+**Update, 23:46-00:06: not memory pressure; compaction suspected (later ruled out as the sole cause, see the result below).** `bench/tuning/restart_probe.py`
 restarted the lane 20 times with `/proc/vmstat` and `/proc/meminfo` read around each start; the last
 12 also had `top` and `nvidia-smi` sampled every second.
 
@@ -400,8 +400,26 @@ Trial fix, runtime only (gone at reboot):
 - `STRATA_ARENA_RAM_WAIT_S=0` in `/run/systemd/system/strata-qwen4-1m.service.d/hugetlb-test.conf`.
   Without it the engine waits 20 s at each start, because `MemAvailable` does not count the pool.
 - 6 starts so far: load 3.94-4.22 GiB/s, ready in 10.2-10.8 s, first request 462-518 tok/s.
-- Not proven. At 2 slow starts in 20, six clean ones happen by chance about half the time. The run
-  stopped at 00:06 when Hermes's night bench took the lane (Smaug A/B, then its speed sweep).
+- The run stopped at 00:06 when Hermes's night bench took the lane (Smaug A/B, then its speed sweep).
+
+**Result, 2026-12-08: the pool does not fix it.** Hermes's sweep and A/B runs restarted the lane
+on the pool from 00:32 to 01:45. Counting those with the 7 above, 35 arena loads ran on the pool
+with nothing else on the GPU:
+
+| 35 loads on the hugetlb pool | |
+|---|---|
+| normal load, 3.9-4.35 GiB/s | 30 |
+| a little slow, 3.27-3.56 GiB/s | 3 |
+| slow load, 0.92 GiB/s (00:32:34) and 1.15 GiB/s (01:45:59) | 2 |
+
+- One start also decoded slowly: 01:45:36, load 3.27 GiB/s, first request 135 tok/s with prefill at
+  1,347 tok/s against the usual 4,700-5,900. It was a `--kv k8v4` arm, restarted 23 s later.
+- That is about the stock rate (2 in 20), so compaction for the arena is not the cause, or not the
+  only one. The slow load at 01:45:59 came right after the slow decode at 01:45:36, which points at
+  something on the host that lasts tens of seconds, not at a per-start coin flip. Not identified.
+- The lane has run on the 01:45:59 start since then at normal speed (505 requests by 02:02,
+  430-720 tok/s), so a slow load alone does no lasting harm.
+- The pool and the drop-in are still in place and vanish at the next reboot. Still open.
 
 `bench/tuning/stall_probe.py` reproduces the first two: short requests, one cold big prompt, then
 short requests with the engine's decode rate and the seconds since the big prompt.
