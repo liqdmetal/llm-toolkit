@@ -427,6 +427,43 @@ client-side timing, median of 3, a short request = 384 new tokens, the big promp
 - `--ple-io ram` was not tested: the engine already holds 19.6 GiB of the box's 30 GiB, the table is 10.7 GiB, and
   the engine's own start-up probe rates the direct reads "fine" (20,151 rows/s).
 
+## Why big prompts get read again: small one-shot prompts evict them (2026-12-07)
+
+The wait behind another client is that client's prompt read, so the question is how often a big prompt is read
+when it could have been reused. From the 5090 engine log, current engine session (from 16:03, about 3 hours,
+Hermes's MMLU-Pro run in the background):
+
+| 5090, prompts of 32k tokens and more | requests | tokens read | read time |
+|---|---|---|---|
+| Reused, under 4k tokens read | 341 | 0.17M | 77 s |
+| Reuse stops at the 16.9k system-prompt checkpoint | 51 | 4.82M | 481 s |
+| Nothing reused | 16 | 1.33M | 115 s |
+| Partly reused, other | 11 | 0.18M | 27 s |
+
+- One client's ~120k-token conversation was read again from token 16,894 on 51 requests, 9 s each on average.
+- In the same session 663 conversations of under 8k tokens were parked, at 145 MiB each (a checkpoint is about
+  118 MB whatever the prompt length). 659 were then spilled to the SSD tier, which reached its 32 GiB cap.
+- The cache has 4 slots and 2,048 MiB. A 115k conversation is 1.35 GiB. 18 parks were refused for budget or RAM,
+  and one SSD read-back failed for RAM (2,888 MiB available, 2,893 needed).
+- The log does not name clients, so which requests belong to which bot is inferred from prompt sizes.
+
+**Reproduced on the 3090** with `bench/tuning/interleave_probe.py`: turn 1 of an 84k-token conversation, then K
+unrelated 2.8k-token prompts, then turn 2.
+
+| 3090: turn 2 of the 84k conversation | K = 0 | K = 6 | K = 12 |
+|---|---|---|---|
+| `--conversation-cache-min-tokens 2048` (live) | 0.1 s | 15.8 s | 16.3 s |
+| `--conversation-cache-min-tokens 4096` | 0.1 s | 0.2 s | 0.2 s |
+
+- At 2,048 each small prompt takes a slot; the fourth one evicts the big conversation and turn 2 reads all 84k again.
+- At 4,096 the small prompts are not parked and turn 2 reads 23 tokens.
+- Cost of 4,096: a conversation under 4,096 tokens is read again if another request ran in between, under 1 s on
+  the 3090 and about 0.3 s on the 5090.
+- A first run of the 4,096 arm was spoiled by a real 99k-token bot prompt, which evicted the test conversation by
+  itself: the 3090's 1,536 MiB budget holds one conversation of that size. More slots or budget need host RAM
+  that neither box has (30 GiB each, about 20 GiB held by the engine).
+- Not applied: both lanes still run 2,048. Not tested on the 5090 (no restart during the MMLU run).
+
 ## Harness fix: filler sizing
 
 `doc_tokens()` undershot by about 3×: a "131,072" target was 42.7k tokens, and the deep
