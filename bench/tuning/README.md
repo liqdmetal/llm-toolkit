@@ -28,6 +28,7 @@ behind for rollback. Paths are the lab's own; edit them for another box.
 | Q8_0 drafter, `--mtp-q4 proj`, long-match, lower `--kv-resident` | no gain | not run |
 | temperature 0.8 vs greedy (new head) | 501 vs 527 tok/s, accept rate 62% vs 66% | not run |
 | DFlash2 drafter in place of MTP (`--draft dflash2`) | not run | slower: prose 281 → 198, code 370 → 323, edit level |
+| `"parallel": 2` / `4` slots | not run | no gain: wait behind a 52k prompt stays 8.7-8.9 s; alone 279 → 256 / 202 tok/s |
 
 ## Method notes
 
@@ -39,6 +40,7 @@ behind for rollback. Paths are the lab's own; edit them for another box.
 - That happened on 3 of 27 restarts of the 5090 lane (first 4-7 requests at 100-230 tok/s, gone within 35 s). Cause not proven.
 - Time decode from `/metrics` (`decode_tok_s`). A client timer also counts the wait behind other clients' prompts.
 - `restart_probe.py [N] [WINDOW]` restarts the lane N times and logs decode rate with swap and reclaim counters, for the 5090 slow starts. Not yet run.
+- `contend_probe.py <label> [BIG] [REPS]` times a short request alone, two at once, and one sent 1 s after a cold big prompt.
 - `stall_probe.py <label> [BIG] [N_AFTER]` sends a cold big prompt between short requests. It found the
   3090 stall: the SSD spill tier on a SATA disk, fixed with `--conversation-spill-mib 0`.
 - Run both arms after a restart, or check that warm and fresh agree. On the 5090 they did: 452 / 452 / 452.

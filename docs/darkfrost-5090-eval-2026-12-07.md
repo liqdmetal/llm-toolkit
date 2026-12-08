@@ -405,6 +405,28 @@ engine for Qwen4-35B-A3B with the DFlash2 drafter. Tested on the 3090 with its o
 - The lane's config is unchanged (byte-identical to `.bak-pre-df2-20261207`).
 - Not tested: HumanEval scores, long context, the 5090 FP4/FP6 path (needs unquantised weights).
 
+## Parallel slots on the 3090: no fix for the queue (2026-12-07)
+
+`"parallel": N` in the lane config gives N requests their own slot. Tested with `bench/tuning/contend_probe.py`:
+client-side timing, median of 3, a short request = 384 new tokens, the big prompt = 52,008 cold tokens.
+
+| 3090, Dark-Frost | 1 slot (live) | 2 slots | 4 slots |
+|---|---|---|---|
+| Short request alone, tok/s | 279 | 256 | 202 |
+| Short request sent 1 s after the big prompt: first token after | 8.7 s | 8.8 s | 8.9 s |
+| Two short requests at once: first token after | 1.5 s | 0.2 s | 0.3 s |
+| Two short requests at once: each / total tok/s | 278 / 265 | 152 / 274 | 123 / 228 |
+| Big prompt's own decode while the short one runs, tok/s | 335 | 54 | 43 |
+| Experts in VRAM | 10,240 | 10,240 | 9,214 |
+
+- **The wait behind a big prompt does not change.** The server reads cold prompts one at a time, whatever the slot
+  count (`docs/BATCHING.md` in Strata says the same), and the wait is that read: 52k tokens at about 5.5k tok/s.
+- Two generations do start together with 2 slots, but they share the same total speed, and a request alone is 8% slower.
+- With 4 slots the slot state (0.96 GiB each) pushes 1,026 experts out of VRAM and a request alone is 27% slower.
+- Kept at 1 slot. Config byte-identical to `.bak-pre-parallel-20261207`.
+- `--ple-io ram` was not tested: the engine already holds 19.6 GiB of the box's 30 GiB, the table is 10.7 GiB, and
+  the engine's own start-up probe rates the direct reads "fine" (20,151 rows/s).
+
 ## Harness fix: filler sizing
 
 `doc_tokens()` undershot by about 3×: a "131,072" target was 42.7k tokens, and the deep
