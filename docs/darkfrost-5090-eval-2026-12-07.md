@@ -462,7 +462,11 @@ unrelated 2.8k-token prompts, then turn 2.
 - A first run of the 4,096 arm was spoiled by a real 99k-token bot prompt, which evicted the test conversation by
   itself: the 3090's 1,536 MiB budget holds one conversation of that size. More slots or budget need host RAM
   that neither box has (30 GiB each, about 20 GiB held by the engine).
-- Not applied: both lanes still run 2,048. Not tested on the 5090 (no restart during the MMLU run).
+- **Applied, 3090:** live at 4,096 since 19:34. Checked on the live lane: turn 2 after 6 small prompts read 23 of
+  84,058 tokens, 0.16 s.
+- **Staged, 5090:** written to the config at 19:35; the running engine keeps 2,048 until its next restart (the
+  queued restart test, after the MMLU run). Not yet measured there.
+- Backups on both boxes: `.bak-pre-mintok4096-20261207`.
 
 ## Harness fix: filler sizing
 

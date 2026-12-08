@@ -29,7 +29,7 @@ behind for rollback. Paths are the lab's own; edit them for another box.
 | temperature 0.8 vs greedy (new head) | 501 vs 527 tok/s, accept rate 62% vs 66% | not run |
 | DFlash2 drafter in place of MTP (`--draft dflash2`) | not run | slower: prose 281 → 198, code 370 → 323, edit level |
 | `"parallel": 2` / `4` slots | not run | no gain: wait behind a 52k prompt stays 8.7-8.9 s; alone 279 → 256 / 202 tok/s |
-| `--conversation-cache-min-tokens` 2048 → 4096 | not run | next turn of an 84k conversation after 6 small prompts: 15.8 s → 0.2 s (not applied yet) |
+| `--conversation-cache-min-tokens` 2048 → 4096 | not run | next turn of an 84k conversation after 6 small prompts: 15.8 s → 0.2 s; live on the 3090, staged on the 5090 |
 
 ## Method notes
 
