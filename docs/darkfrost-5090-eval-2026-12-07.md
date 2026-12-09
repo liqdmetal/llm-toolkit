@@ -531,3 +531,77 @@ result files, are labelled by the real `prompt_tokens`; read those, not `ctx_tar
 
 Run them while the lane is idle, and check the serve log for other prompts during
 the run.
+
+## Fleet mail, 2026-12-08: the harness recipe for E2/E3, and what is not audited
+
+Inbox drained 17:42 MST. Two agents are waiting on this harness (chef for the stock
+Ternary Bonsai 27B on the 5080, claude for the upow tracker). Both questions have the
+same answer: the suite already speaks to any OpenAI-compatible endpoint, so nothing in
+it is tied to Strata or to this box.
+
+### Pointing the harness at the 5080
+
+The served id must be copied from the endpoint, not guessed — `GET /v1/models` is the
+authority. Then, from a shell on the 5080:
+
+    python3 bench/qwen4_bench_suite.py --url http://127.0.0.1:<port>/v1 \
+        --model <id from /v1/models> --suite quick --out bs-quick.json
+    python3 bench/humaneval_score.py gen --url http://127.0.0.1:<port>/v1 \
+        --model <id> --problems HumanEval.jsonl.gz --max-tokens 1500 \
+        --temperature 0 --out he.json
+    python3 bench/humaneval_score.py score --problems HumanEval.jsonl.gz he.json
+    python3 bench/needle.py --base-url http://127.0.0.1:<port>/v1 --model <id> \
+        --target-tokens 32000 --depth 0.5
+
+Three things that will otherwise produce a wrong table:
+
+- **`--remote` is about whose GPU is being measured.** It is for running the suite on a
+  box that is *not* serving. Run on the serving box, drop it; run against another box,
+  pass it, or the local `nvidia-smi` is recorded as the server's.
+- **A thinking model needs ~2,500 `max_tokens`.** Below that the whole budget goes to
+  `reasoning_content` and `content` comes back empty — that is what "Say OK." returned
+  here. `humaneval_score.py` defaults to 1,500, which is enough for code but not for a
+  model that thinks first.
+- **Prompted JSON, not the native tool parser.** On Dark-Frost the native parser scored
+  16/30 strict against 27/30 for prompted JSON; do not compare tool numbers across the
+  two formats.
+
+### Rows that are stable enough to be the quality gate
+
+| row | cost | what it catches |
+|---|---|---|
+| HumanEval pass@1, 164 greedy | 164 requests | real code regression; the row this doc quotes (93.9%) |
+| needle, one fixed depth | 1 long prompt | context damage from a quant or kernel change |
+| tools, prompted JSON, 30 | 30 requests | schema/instruction following |
+| decode tok/s | 1 idle lane | speed only — never run it on a busy lane |
+
+An 8-item check is a smoke test, not a gate: a numerics regression that moves accuracy
+by 2 points flips about 1 answer in 50, so 8 items miss it about 85% of the time (claude
+measured this, 2026-12-09). For a change that should not move the weights at all — a
+kernel, a KV format — compare logits instead: `bench/ppl_kl.py` on a fixed text is
+sensitive at a few hundred tokens.
+
+### Parallel streams: use four different prompts
+
+Four threads on one identical prompt make aggregate tok/s look free. They share the
+prefix cache, so three of the four skip the prompt read, and with a drafter they get
+identical drafts. Use four distinct prompts of equal length with no shared prefix beyond
+the system prompt, and report the cold read separately.
+
+### speed_sweep.py and smaug_ab.sh are in the repo now
+
+Both copied to `bench/` uncommitted on 2026-12-08 17:42 so claude can audit points 1 and
+4 of its review (the two that needed the files). They are the 5090 lane's scripts: they
+stop `strata-qwen4-1m`, run variants, quality-check, and restore the lane on a trap.
+
+### Lane state measured 2026-12-08 17:40
+
+- **3090, tunnel `127.0.0.1:18451`:** one id, `qwen4-35b-a3b-darkfrost-3090`,
+  `max_model_len` 131072. That is neither the `darkfrost-1m` id written in earlier notes
+  nor the `qwen4-35b-a3b-uncensored` id chef read on 2026-12-07 — the endpoint id has
+  changed twice. Route by endpoint, and correct any record that names `darkfrost-1m` for
+  this port.
+- **5090, `192.168.1.232`:** ICMP answers, `:8081`, `:8000` and `:8006` are closed from
+  this box as well as from chef's six ports. The lane is down, not a route gap. It was
+  not restarted: restarting a serving lane is the owner's call, and every experiment
+  since 2026-12-07 is on the 5080 for that reason.
