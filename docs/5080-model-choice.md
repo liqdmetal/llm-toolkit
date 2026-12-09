@@ -50,6 +50,28 @@ Windows.
 Compact costs 89.3 % next-word agreement instead of 96.8 %. On a 16 GB card with 31.5 GB of RAM that is
 the whole trade, and it is not close.
 
+## Basalt wins on this card: Gemma 4 26B-A4B NVFP4
+
+Basalt (v0.7.2, Windows x64, sm_120) plans its own weight placement instead of taking a fixed pack, and
+on the same card it is both faster and better quantised:
+
+| engine + model | decode | prefill | placement | quality |
+|---|---:|---:|---|---|
+| Strata Qwen4 Compact 11.49 GB | 85 tok/s | 2,183 tok/s | all resident | 89.3 % next-word |
+| **Basalt Gemma 4 26B-A4B NVFP4-F8 18.4 GB** | **180–195 tok/s** | **6,551–7,317 tok/s** | 11.1 GiB CUDA + 4.9 GiB RAM | full NVFP4 experts, FP8 attn |
+
+Its own planner reported `ram-experts=3.8GB pool=15`, then `placed cuda0 11.1GiB / ram 4.9GiB`, and at
+runtime `hit=99.2% pcie=0.0%` — the expert cache holds essentially everything that matters, so the spill
+costs nothing measurable. `acc=49% dl=3.3 spec=7` is its speculative decoder earning its keep.
+
+The 18.4 GB file is *larger* than the 16 GB card and still wins, because what matters is the active set:
+4 B of 26 B in a 128-expert top-8 MoE, not the file size. That is the inverse of the dense rule in the
+table above, and the reason "does it fit" is the wrong question for MoE weights.
+
+Two caveats measured, not assumed: the first request pays ~2.4 s of graph capture and reads as 38 tok/s
+if you time it, and the default thinking budget (128 tokens) can spend the whole output cap before it
+answers — set `reasoning_budget_tokens` or raise the cap for real work.
+
 **Not an option: a llama.cpp full load at any quant.** The smallest published GGUF is UD-IQ1_S at
 21.27 GB, 8 GB larger than the card.
 
