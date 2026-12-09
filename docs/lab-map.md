@@ -13,6 +13,9 @@ outside this repo.
 | operator box | RTX 5080, 16 GB, Windows | Hermes Agent, Lorca, MCP bridges, OpenDecider (CPU) |
 
 The 5080 does not serve a model. Its card belongs to the operator and to games.
+(Verified 2026-12-08: it *can* — `vllm 0.35.0` served `opt-125m` on sm_120 inside WSL2 for a
+measurement-only run. That is a proof of capability, not a lane; the ruling above is unchanged.
+`docs/roofline-5080.md` has the numbers it produced.)
 
 ## The two serving lanes
 
