@@ -94,5 +94,33 @@ the range, and calibrate against a real decode.
 
 `vllm 0.35.0` runs on sm_120 inside WSL2 (torch 2.14.0+cu130, `opt-125m` loaded in 0.24 GiB / 18.9 s,
 completion returned, 384 `vllm:*` metric lines). Startup takes ~150 s: weights, torch.compile, then a
-~100 s KV profiling pass. `perf/prefix_cache_ab.sh` runs the same request set with and without
-`--no-enable-prefix-caching` so the cache's value is measured on your traffic rather than assumed.
+~100 s KV profiling pass.
+
+## Prefix caching, measured (`perf/prefix_cache_ab.sh`)
+
+opt-125m, 2048 window, 1,288-token prompt, four requests over a shared prefix and four over unique
+prefixes, run once with the cache and once with `--no-enable-prefix-caching`:
+
+| arm | shared-prefix mean | unique-prefix mean | prefix_cache_hits_total | prompt_tokens_cached |
+|---|---|---|---|---|
+| cache on | **7.1 ms** | 10.7 ms | 0 → 5,120 | 0 → 5,120 |
+| cache off | 10.5 ms | 9.9 ms | 0 → 0 | 0 → 0 |
+
+Cache on: repeated prefixes are **34 % faster** and the counter moves by exactly 4 × 1,280 tokens — 99.4 %
+of every repeated 1,288-token prompt served from cache. Cache off: both request shapes cost the same and
+the counter stays at zero. That is the clean A/B the flag is supposed to produce.
+
+The absolute saving is only 3.6 ms because a 125M model prefills 1.3k tokens in 10 ms. The transferable
+number is the fraction: on a model whose prefill costs 10x more, the same hit saves 10x more.
+
+### Three traps that made the first four runs worthless
+
+1. **`kv_cache_metrics` defaults to False.** Both arms read `prefix_cache_hits_total = 0.0` and the cache
+   looked useless; the counters were simply off. Pass `--kv-cache-metrics --kv-cache-metrics-sample 1.0`
+   (the sample default is 0.01).
+2. **`CacheConfig.enable_prefix_caching` is already True.** `vllm serve --help` may list only the negative
+   flag, so grep the dataclass, not the help text.
+3. **A prompt longer than the model's own `max_position_embeddings` is rejected outright**, and
+   `VLLM_ALLOW_LONG_MAX_MODEL_LEN=1` is not a fix (NaNs with RoPE). Tokenize the prompt against the live
+   server and assert it fits instead of estimating.
+

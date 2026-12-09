@@ -13,6 +13,7 @@ run_arm () {           # $1=label  $2...=extra serve flags
   pkill -f "vllm serve $MODEL" 2>/dev/null; sleep 2
   rm -f /tmp/arm_$label.log
   vllm serve "$MODEL" --port $PORT --max-model-len 2048 --gpu-memory-utilization 0.45 \
+    --kv-cache-metrics --kv-cache-metrics-sample 1.0 \
     --disable-log-requests "$@" > /tmp/arm_$label.log 2>&1 &
   local pid=$!
   for i in $(seq 1 120); do
@@ -28,16 +29,33 @@ def post(path, body):
     req = urllib.request.Request(base + path, data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
     t0 = time.perf_counter()
-    with urllib.request.urlopen(req, timeout=120) as r:
-        r.read()
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            r.read()
+    except urllib.error.HTTPError as e:
+        print("HTTP", e.code, e.read()[:400].decode(errors="replace"))
+        raise
     return time.perf_counter() - t0
 def metrics():
     with urllib.request.urlopen(base + "/metrics", timeout=10) as r:
         return r.read().decode()
 
-filler = ("The quick brown fox jumps over the lazy dog and then keeps running through the field. " * 120)
+# opt-125m has max_position_embeddings 2048; ~22 tokens per repeat, 75 repeats ~= 1.65k
+filler = ("The quick brown fox jumps over the lazy dog and then keeps running through the field. " * 75)
 shared = "Summarize the following text in one word:\n" + filler
 uniq = [f"Summarize item {i} in one word:\n" + filler for i in range(4)]
+
+# report the REAL token count instead of trusting the estimate
+def count_tokens(prompt):
+    req = urllib.request.Request(base + "/tokenize",
+                                 data=json.dumps({"model": MODEL, "prompt": prompt}).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read())["count"]
+n_tok = count_tokens(shared)
+print(f"[arm {label}] prompt = {n_tok} tokens")
+if n_tok + 2 > 2048:
+    raise SystemExit(f"prompt {n_tok} + max_tokens does not fit the 2048 window")
 
 # warm both paths once so we measure steady state, not first-touch
 post("/v1/completions", {"model": MODEL, "prompt": shared, "max_tokens": 1})
@@ -59,7 +77,9 @@ def series(text, needle):
         if line.startswith("vllm:") and needle in line and not line.startswith("#"):
             out[line.split("{")[0]] = line.rsplit(" ", 1)[-1]
     return out
-hits = {k: (m0.get(k), v) for k, v in series(m1, "prefix_cache").items()}
+s0, s1 = series(m0, "cache"), series(m1, "cache")
+keep = lambda k: k.endswith("_total") and "config" not in k
+hits = {k: {"before": s0.get(k), "after": v} for k, v in s1.items() if keep(k)}
 print(json.dumps({
   "label": label,
   "shared_prefix_ms_mean": round(statistics.mean(t_shared) * 1000, 1),
