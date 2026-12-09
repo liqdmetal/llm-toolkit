@@ -439,13 +439,29 @@ def render(rows):
     out.append("| lane | model | decode tok/s | drift | prefill tok/s | on GPU |")
     out.append("|---|---|---|---|---|---|")
     for r in rows:
-        if r.get("error") and r.get("unauthorized"):
-            # Not FAILED and not down: the port answered and refused us.
-            out.append(f"| {r['lane']} | {r['model']} | **needs a key** | — | — | "
-                       "lane is UP, no credential supplied |")
-            continue
-            out.append(f"| {r['lane']} | {r['model']} | **FAILED** | — | — | "
-                       f"{r['error'][:60]} |")
+        if r.get("error"):
+            # TWO CAUSES, TWO WORDS -- and the arm below was DEAD CODE, which made
+            # both render as a third thing entirely. The 401 fix inserted its
+            # `continue` BEFORE the FAILED arm, so a genuine failure fell through
+            # to the residency block and rendered as the cell a HEALTHY lane with
+            # nothing loaded renders as. MEASURED 2026-12-09 at bec12cd2 through
+            # the real render():
+            #
+            #   lane          probe               rendered on-GPU cell
+            #   l3090-vllm    connection refused  engine reports no weights
+            #   ollama-3090   timed out           none loaded
+            #
+            # and the error text appeared NOWHERE in the table. A lane that never
+            # answered was indistinguishable from one that answered and holds
+            # nothing -- different facts, opposite fixes: retry the lane versus
+            # dispatch nowhere.
+            if r.get("unauthorized"):
+                # Not FAILED and not down: the port answered and refused us.
+                out.append(f"| {r['lane']} | {r['model']} | **needs a key** | — | — | "
+                           "lane is UP, no credential supplied |")
+            else:
+                out.append(f"| {r['lane']} | {r['model']} | **FAILED** | — | — | "
+                           f"{r['error'][:60]} |")
             continue
         state = r.get("residency_state")
         res = r.get("residency")
