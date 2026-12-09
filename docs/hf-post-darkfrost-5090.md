@@ -1,5 +1,8 @@
 # HF community post: Dark-Frost + Brilliance on one 5090 (draft for the owner to paste)
 
+> Posted as Blackfrost-AI/Dark-Frost-35B-GGUF discussion #1 (an earlier draft, with 89.6% and the 251 s needle).
+> The follow-up with corrections and the MTP / prefill / temperature results is `hf-followup-darkfrost-5090.md`.
+
 Drafted in the Hermes eval chat on 2026-12-07, then corrected against the measured
 record (`docs/darkfrost-5090-eval-2026-12-07.md`, `bench/hard/`). Changes from the
 first draft:

@@ -10,6 +10,7 @@ results live under `/home/qwen4-uncensored/bench/`.
 | `hard_battery.py` | A: AIME 2024 (30, thinking on, greedy). B: MMLU-Pro. C: 12 codes planted in a 308k-token document, "list every one". D: picking the right tool from 20 | A **25/30**, C **10/12**, D **20/20**. B is superseded, see below |
 | `mmlu_balanced.py` | MMLU-Pro, 20 per category (280), thinking off | **210/280 = 75.0%** (11 answers it couldn't parse) |
 | `aime_tool.py` | AIME 2024 with a sandboxed `python` tool, up to 10 rounds, then a forced final answer | **29/30 = 96.7%**, 4.0 tool calls per problem, 349 s |
+| `temp_ab.py [T] [REPS]` | HumanEval and AIME, greedy once and REPS runs at temperature T | at 0.8: HumanEval 157/156/155 vs 156 greedy; AIME 24/26/25 vs 25 |
 | `needle_retrieval.py` | the same 12-code document, but `/search` regex first and only the shortlist sent to the model | **12/12**, 5,365 prompt tokens, 1.2 s (vs 10/12, 308,534 tokens, 81 s) |
 
 MMLU-Pro by category: physics 20, biology 18, economics 18, chemistry / CS / engineering / math 16,
