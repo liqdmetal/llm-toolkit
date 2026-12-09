@@ -1,9 +1,19 @@
 #!/usr/bin/env bash
-# M1: prefix caching A/B on a live vLLM lane.  Same requests, one flag different.
-# Usage: wsl -d Ubuntu-24.04 -- bash /mnt/c/inference-lab/m1_kv.sh [model]
+# Prefix caching A/B on a live vLLM lane: same requests, one flag different.
+#
+# This answers "is the cache engaged, and does it help on repeated prefixes". It does NOT answer
+# "where should the volatile part of my prompt go" - that experiment already exists and is better:
+#   comms-lane/vllm_prefix_cache_probe.py
+#     stable prompt 95.8% block hit / 0.035 s
+#     timestamp at the FRONT 0.0% / 0.055 s   (+56% wall)
+#     timestamp at the BACK  88.4% / 0.039 s
+# Note that probe's warning: vllm:prefix_cache_queries_total counts BLOCKS, not requests.
+#
+# Usage: bash prefix_cache_ab.sh [model]     (needs a vLLM venv on PATH)
 set -uo pipefail
 MODEL="${1:-facebook/opt-125m}"
-cd "$HOME/inference-lab"; . .venv/bin/activate
+# expects an activated vLLM environment; set VENV=/path/to/venv to activate one here
+if [ -n "${VENV:-}" ]; then . "$VENV/bin/activate"; fi
 export OMP_NUM_THREADS=12
 PORT=8011
 

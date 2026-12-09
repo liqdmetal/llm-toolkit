@@ -113,6 +113,12 @@ the counter stays at zero. That is the clean A/B the flag is supposed to produce
 The absolute saving is only 3.6 ms because a 125M model prefills 1.3k tokens in 10 ms. The transferable
 number is the fraction: on a model whose prefill costs 10x more, the same hit saves 10x more.
 
+This script answers "is the cache engaged". The complementary question — *where* the volatile part of a
+prompt should sit — was already measured in `comms-lane/vllm_prefix_cache_probe.py`: a stable prompt hits
+95.8 % of blocks, the same prompt with a timestamp at the FRONT drops to **0.0 %**, and with the timestamp
+at the BACK it holds 88.4 %. Same content, same length, one field moved. Note that probe's warning, which
+this A/B confirms: `vllm:prefix_cache_queries_total` counts **blocks, not requests**.
+
 ### Three traps that made the first four runs worthless
 
 1. **`kv_cache_metrics` defaults to False.** Both arms read `prefix_cache_hits_total = 0.0` and the cache

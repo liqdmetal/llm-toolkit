@@ -23,11 +23,11 @@ same model serves the same window in 26,517 MiB, leaving 4.8 GB spare.
 The previous generation — a 27B hybrid at 262,144 under vLLM with nvfp4 KV — is retired.
 Its measurements remain in `docs/vllm-*` and `docs/bench-plan.md`.
 
-The operator box (RTX 5080, 16 GB, Windows) now *serves* as well as operates: `vllm 0.35.0` runs on
-sm_120 inside WSL2 (torch 2.14+cu130), so the 5080 is a usable engine-test lane alongside its day job
-hosting Hermes, Lorca, the MCP bridges and OpenDecider on CPU. `perf/` is the measurement toolkit that
-established this, and `docs/roofline-5080.md` is what it found — the card's effective decode bandwidth is
-425 GB/s against a 960 GB/s spec sheet, so any capacity claim built on the spec sheet is 2.3x optimistic.
+The operator box (RTX 5080, 16 GB, Windows) is **not a serving lane** — that ruling stands and the card
+belongs to the operator. It was used for a measurement-only vLLM run (`0.35.0` on sm_120 inside WSL2,
+`opt-125m`) to establish the numbers in `perf/` and `docs/roofline-5080.md`. That proves the card *can*
+serve; it does not make it a lane. `docs/vllm-5080-deploy-rollback.md` records why there is no standing
+lane: no supervisor, and WSL tears the distro (and vLLM with it) down when the launching shell exits.
 
 ## Tools
 
