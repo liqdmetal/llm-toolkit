@@ -1,63 +1,73 @@
-# The 5080's model: Qwen3-8B at 4-bit
+# Qwen4 on the 5080: the Strata packs
 
-The operator 5080 is not a serving lane (`docs/lab-map.md`). It still needs *a* model, because every
-measurement in `perf/` — KV growth, prefix cache, batching, speculative decoding — needs a target that
-fits, is big enough to show the prefill/decode split, and leaves room for the experiment itself.
+This page replaced an earlier answer that said no Qwen4 fits 16 GB. That was true of a **llama.cpp
+full-native load** and false of a **Strata pack**, which keeps the hot part on the card and streams the
+rest from RAM — the reason the format exists.
+
+## The published packs (`strata-engine/Qwen4-35B-A3B-Strata`)
+
+| pack | download | expert bits | next-word agreement | vendor's card | on this card |
+|---|---:|---:|---:|---:|---|
+| **Compact** | **11.49 GB** | 2.13 | 89.3 % | 12 GB | **fully resident** |
+| Balanced | 22.64 GB | 4.85 | 96.8 % | 24 GB | partial, rest streamed |
+| Ultra | 28.08 GB | 6.21 | 97.6 % | 32 GB | mostly streamed |
+
+Every pack also needs the lookup table (`PLE-Q4` 11.52 GB, or `PLE-Q8_0` 21.76 GB for more precision),
+optionally the drafter (`MTP` 0.38 GB) and `Vision` (0.89 GB, not yet measured with these packs).
+
+Decode tracks how much of the expert tier stays resident, because a miss is a PCIe read on every token.
+Compact is the only pack that never misses.
 
 ## The pick
 
-**Qwen3-8B, 4-bit. `Q4_K_M` GGUF for `llama.cpp`, AWQ or GPTQ-Int4 for vLLM.**
+**Compact + PLE-Q4 + MTP.** 11.49 GB against 13.6 GiB free leaves roughly 2 GiB for KV, the drafter's
+runtime and the CUDA context — the only configuration on this card that is fully resident and therefore
+compute-bound instead of PCIe-bound.
 
-## Why, in arithmetic
+**Balanced** is the quality tier if 96.8 % matters more than speed: ~13 GiB resident and the remainder
+streamed from 192 GB of DDR5. Price the decode loss by measurement, not by assumption.
 
-Decode ceilings below use the *measured* effective bandwidth of this card, 425 GB/s, not the 960 GB/s
-spec sheet — the whole point of `docs/roofline-5080.md`. 32k context, 16 GiB card, 13.6 GiB actually free.
+**Not an option: a llama.cpp full load at any quant.** The smallest published GGUF is UD-IQ1_S at
+21.27 GB, 8 GB larger than the card.
 
-| model | weights | KV/token | KV @32k | decode ceiling | fits | verdict |
-|---|---:|---:|---:|---:|:--:|---|
-| 4B Q4_K_M *(already on disk)* | 2.77 GB | – | – | 153 tok/s *measured* | yes | the calibration anchor; too small to stress KV |
-| **Qwen3-8B Q4_K_M** | **4.85 GB** | **128 KiB** | **4.0 GB** | **87.6 tok/s** | yes | **the pick** |
-| Qwen3-14B NVFP4 | 8.27 GB | 192 KiB | 6.0 GB | 51.4 tok/s | yes, 1 seq | 8.3 + 6.0 = 14.3 GiB — no room for a draft model |
-| Qwen3-32B W4A16 | 17.42 GB | 256 KiB | 8.0 GB | 24.4 tok/s | **no** | 1.4 GB over the card before any KV exists |
+## The label is wrong by 22 B, and that drives every budget
 
-The 8B is the largest model that leaves real headroom **after** the exercise is loaded:
+Qwen4-35B-A3B measures **56.8 B parameters** — 113.65 GB of BF16 across the repo's safetensors, not the
+35 B the name implies (sum the `?recursive=true` tree, divide by 2).
 
-- 4.85 GB weights + 4.0 GB KV @32k = **8.9 GiB of 13.6 free**, so ~4.7 GiB spare.
-- That spare is what module M6 spends on a **0.6B draft model** (~400 MB at Q8) plus its KV, and what M3
-  spends on a second KV block set when testing spill-to-host. A 14B leaves 1 concurrent sequence and no
-  room for either.
-- Decode is unambiguously memory-bound (87.6 ceiling, arithmetic intensity ~2 FLOP/byte against a ridge of
-  141) while prefill is unambiguously compute-bound (>6,000 tok/s). That 70x gap between phases is the
-  lesson; on a 4B it is only 40x and on a 32B the model does not load.
+The compensation is on the KV side: 40 layers, of which only **10 are full attention** (30 linear), 2 KV
+heads at head_dim 256 → fp16 KV is **20 KiB/token**, 0.62 GiB at 32k. Weights, never context, are the
+binding term for this architecture — the inverse of a dense model's habit.
 
-## Why not the 4B that is already on disk
+## 16 GB ledger, from measured components
 
-It is the model every predictor in `perf/` was calibrated against — 153.3 tok/s decode, 6,576 tok/s prefill,
-425 GB/s effective — so it stays as the *reference*, not the target. At 2.77 GB its KV at 32k is a rounding
-error, so it cannot demonstrate cache growth, eviction, or spill. Keep it for regression, use the 8B for
-the exercises.
+Fixed costs (pack + drafter + graph/workspace/CUDA, ~2.3 GiB) come off the top; the rest buys expert slots
+and KV. On the IQ4_XS-class tier: **1 GiB of experts = 642 slots = 6.3 % of the 10,240-slot tier**, and
+**1 GiB of KV = ~199k tokens** at `--kv q4_0` (5.28 KiB/token).
 
-## Engine
+| KV resident | KV GiB | slots resident | tier |
+|---:|---:|---:|---:|
+| 786,432 | 4.15 | 6,187 | 60 % |
+| 262,144 | 1.38 | 7,925 | 77 % |
+| 131,072 | 0.69 | 8,358 | 82 % |
+| 32,768 | 0.17 | 8,684 | 85 % |
 
-`llama.cpp` native Windows is the lane: ~2 s start/stop, releases VRAM the moment the process ends, which
-matters on a box that also hosts Hermes and games. vLLM in WSL2 only for the exercises that *need* it —
-continuous batching, prefix-cache metrics, `--kv-cache-metrics` — because WSL holds VRAM while resident and
-tears the server down with the launching shell.
+Those rows describe the 15.94 GiB IQ4_XS arena, which is larger than Balanced. Compact's arena is inside
+the card, so its ledger collapses to "everything fits, buy KV".
 
-Full engine comparison, including vision and quantised-KV flags: `docs/plan-5080-gemma-ocr.md`.
+## Rules that survive either pack
 
-## The first command
+- Pick the quant by **expert tier size**, not by the label on the file.
+- Buy expert residency before KV: a short expert cache is a throughput cliff, a short KV residency is a
+  latency problem.
+- Stream the PLE table from disk under 32 GB of RAM; this box has 192 GB and can pin it.
+- Quote a ledger as a plan, the live start as the receipt.
 
-```bash
-# 4-bit GGUF, one file, no conversion. ~5 GB.
-llama-server -m Qwen3-8B-Q4_K_M.gguf -ngl 99 -c 32768 --flash-attn on \
-             -ctk q8_0 -ctv q8_0 -b 2048 -ub 512 --parallel 1 --jinja
-```
+## What this is not
 
-Quantised KV halves the 4.0 GiB to 2.0 GiB at ~0.2 % quality cost, which is the difference between 32k and
-48k on this card.
+Not a claim that the 5080 should serve. It is the target for measurement work, and the ruling in
+`docs/lab-map.md` stands: the card belongs to the operator.
 
-## What this pick is not
-
-It is not a claim that the 5080 should serve. It is the target for measurement work, and the ruling in
-`lab-map.md` stands: the card belongs to the operator.
+Sources: the `strata-engine/Qwen4-35B-A3B-Strata` README (pack sizes and agreement scores), the skill
+`strata-qwen4-pack` — `references/vram-budgeting.md` for the per-card ledgers — and
+`docs/vllm-5080-deploy-rollback.md` for why there is no serving lane here.
