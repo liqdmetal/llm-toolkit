@@ -18,14 +18,37 @@ optionally the drafter (`MTP` 0.38 GB) and `Vision` (0.89 GB, not yet measured w
 Decode tracks how much of the expert tier stays resident, because a miss is a PCIe read on every token.
 Compact is the only pack that never misses.
 
-## The pick
+## The pick, now measured
 
-**Compact + PLE-Q4 + MTP.** 11.49 GB against 13.6 GiB free leaves roughly 2 GiB for KV, the drafter's
-runtime and the CUDA context — the only configuration on this card that is fully resident and therefore
-compute-bound instead of PCIe-bound.
+Both packs were run on this card. `Balanced` is unusable here and `Compact` is fast:
 
-**Balanced** is the quality tier if 96.8 % matters more than speed: ~13 GiB resident and the remainder
-streamed from 192 GB of DDR5. Price the decode loss by measurement, not by assumption.
+| pack | VRAM | decode (512 tok) | prefill (3,027 tok) | power |
+|---|---:|---:|---:|---:|
+| Balanced 22.64 GB | 15.6 GiB | **2.08 tok/s** | 5.8 tok/s | 87 W |
+| **Compact 11.49 GB** | 12.5 GiB | **85.0 tok/s** | **2,183 tok/s** | 204 W |
+
+41x decode and 376x prefill, for 7.5 points of next-word agreement. The pick is **Compact + PLE-Q4 + MTP**.
+
+The engine's own log explains Balanced without any guessing:
+
+```
+q4lite tier: 10594 of 18640 MiB of experts on the card (50.5 % of the experts), the rest in pinned RAM
+experts: 5172 in VRAM (10.35 GiB), 5068 in pinned host memory (7.86 GiB)
+PLE table lock failed (VirtualLock stopped at 10240 of 10986 MiB (error 1455)): touching its pages instead
+PLE table: the lock in RAM failed (): reading rows from the drive
+prefill chunk 512 -> 256 (the model does not fit the card's 14917 MiB free memory)
+```
+
+Half the experts miss, and the 11.5 GB lookup table could not be locked, so its rows came off the drive.
+The tell from outside was **100 % GPU utilisation at 87 W** — a card spinning on memory, not computing.
+Compact's 204 W at 97 % is what real work looks like.
+
+The arithmetic behind it: this box has **31.5 GB of RAM**, and 22.64 + 11.52 = 34.2 GB, so Balanced
+cannot hold its pack and its table at once. Compact is 11.49 + 11.52 = 23.0 GB, which fits with room for
+Windows.
+
+Compact costs 89.3 % next-word agreement instead of 96.8 %. On a 16 GB card with 31.5 GB of RAM that is
+the whole trade, and it is not close.
 
 **Not an option: a llama.cpp full load at any quant.** The smallest published GGUF is UD-IQ1_S at
 21.27 GB, 8 GB larger than the card.
@@ -60,7 +83,7 @@ the card, so its ledger collapses to "everything fits, buy KV".
 - Pick the quant by **expert tier size**, not by the label on the file.
 - Buy expert residency before KV: a short expert cache is a throughput cliff, a short KV residency is a
   latency problem.
-- Stream the PLE table from disk under 32 GB of RAM; this box has 192 GB and can pin it.
+- Stream the PLE table from disk under 32 GB of RAM; this box has **31.5 GB**, which is why it streams.
 - Quote a ledger as a plan, the live start as the receipt.
 
 ## What this is not
