@@ -1,0 +1,10 @@
+{
+ "name": "opendecider-router-small",
+ "kind": "small",
+ "version": "0.1.0",
+ "base_model": "Qwen/Qwen3-4B-Instruct-2507",
+ "adapter": "LoRA r16 alpha32, all linear projections",
+ "training": "continued from manjunathshiva/opendecider-small on 4864 generated in-domain routing examples (router_training_data.py seed 7, 240 not-a-command examples per surface)",
+ "started_from": "manjunathshiva/opendecider-small",
+ "internal_run": "router-small-v1"
+}

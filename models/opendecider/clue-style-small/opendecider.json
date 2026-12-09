@@ -1,0 +1,10 @@
+{
+ "name": "opendecider-router-small",
+ "kind": "small",
+ "version": "0.1.0",
+ "base_model": "Qwen/Qwen3-4B-Instruct-2507",
+ "adapter": "LoRA r16 alpha32, all linear projections",
+ "training": "continued from manjunathshiva/opendecider-small on 24092 clue-style examples (clue_style_training_data over the corpus; styles: {'straight_definition': 6000, 'anagram': 3262, 'reversal': 2087, 'hidden_word': 2718, 'abbreviation': 4025, 'double_definition': 6000})",
+ "started_from": "manjunathshiva/opendecider-small",
+ "internal_run": "router-small-v1"
+}
