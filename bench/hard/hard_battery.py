@@ -11,9 +11,13 @@ import glob
 import json
 import os
 import re
+import sys
 import time
 import urllib.request
 import uuid
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from attribution import attribution_of, record  # noqa: E402
 
 B = "http://127.0.0.1:18451/v1/chat/completions"
 M = "qwen4-35b-a3b-darkfrost-1m"
@@ -31,6 +35,7 @@ def chat(prompt, mt=2048, think=False, temp=0.0, tools=None):
                                  headers={"Content-Type": "application/json"})
     t0 = time.time()
     d = json.loads(urllib.request.urlopen(req, timeout=3600).read())
+    record(d)
     return d["choices"][0]["message"], d.get("usage", {}), time.time() - t0
 
 
@@ -235,4 +240,8 @@ if __name__ == "__main__":
             R[name] = {"error": "%s: %s" % (type(e).__name__, str(e)[:200]), "tb": traceback.format_exc()[-500:]}
             print("%s FAILED %s" % (name, e), flush=True)
         json.dump(R, open(OUT, "w"), indent=1)
+    R["model"] = M
+    R["attribution"] = attribution_of(M)
+    R["served_models"] = R["attribution"]["served_models"]
+    json.dump(R, open(OUT, "w"), indent=1)
     print("HARD BATTERY DONE -> %s" % OUT, flush=True)

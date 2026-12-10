@@ -16,6 +16,9 @@ import tempfile
 import time
 import urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from attribution import attribution_of, record  # noqa: E402
+
 B = "http://127.0.0.1:18451/v1/chat/completions"
 M = "qwen4-35b-a3b-darkfrost-1m"
 OUT = "/home/qwen4-uncensored/bench/aime_tool.json"
@@ -72,6 +75,7 @@ def chat(messages, mt=2048, think=True, temp=0.0, tools=True):
     req = urllib.request.Request(B, data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
     d = json.loads(urllib.request.urlopen(req, timeout=1800).read())
+    record(d)
     return d["choices"][0]["message"], d.get("usage", {})
 
 
@@ -125,7 +129,7 @@ def solve(problem):
 if __name__ == "__main__":
     probs = json.load(open("/home/qwen4-uncensored/bench/aime2024.json"))
     limit = int(sys.argv[1]) if len(sys.argv) > 1 else len(probs)
-    out = {"n": 0, "correct": 0, "rows": []}
+    out = {"n": 0, "correct": 0, "model": M, "rows": []}
     t0 = time.time()
     for i, p in enumerate(probs[:limit]):
         try:
@@ -145,6 +149,8 @@ if __name__ == "__main__":
     out["secs"] = round(time.time() - t0, 1)
     out["acc"] = round(100.0 * out["correct"] / max(1, out["n"]), 1)
     out["avg_calls"] = round(sum(r.get("tool_calls", 0) for r in out["rows"]) / max(1, out["n"]), 2)
+    out["attribution"] = attribution_of(M)
+    out["served_models"] = out["attribution"]["served_models"]
     print("\nAIME+python: %d/%d = %.1f%% in %.0fs, avg %.2f tool calls" %
           (out["correct"], out["n"], out["acc"], out["secs"], out["avg_calls"]), flush=True)
     json.dump(out, open(OUT, "w"), indent=1)

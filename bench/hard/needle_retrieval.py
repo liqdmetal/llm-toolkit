@@ -5,10 +5,15 @@ Baseline to beat: 10/12 codes, 308,534 prompt tokens, 81 s, all 12 dumped in con
 """
 import glob
 import json
+import os
 import re
+import sys
 import time
 import urllib.request
 import uuid
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from attribution import attribution_of, record  # noqa: E402
 
 MODEL_URL = "http://127.0.0.1:18451/v1/chat/completions"
 SEARCH_URL = "http://192.168.1.102:8791/search"
@@ -71,6 +76,7 @@ r = post(MODEL_URL, {"model": MODEL, "messages": [{"role": "user", "content": q}
                      "max_tokens": 400, "temperature": 0.0,
                      "chat_template_kwargs": {"enable_thinking": False}})
 gen_s = time.time() - t0
+record(r)
 txt = r["choices"][0]["message"].get("content") or ""
 u = r.get("usage", {})
 found = set(re.findall(r"CODE-[A-Z0-9]{6}", txt))
@@ -82,5 +88,8 @@ res = {"n_codes": N_CODES, "recovered": len(hit), "recall_pct": round(100.0 * le
        "total_secs": round(search_s + gen_s, 1), "prompt_tokens": u.get("prompt_tokens"),
        "shortlist_chars": len(shortlist), "hits": sr.get("hits"), "mode": sr.get("mode"),
        "baseline": {"recovered": 10, "prompt_tokens": 308534, "secs": 81}}
+res["model"] = MODEL
+res["attribution"] = attribution_of(MODEL)
+res["served_models"] = res["attribution"]["served_models"]
 print(json.dumps(res, indent=1), flush=True)
 json.dump(res, open("/home/qwen4-uncensored/bench/needle_retrieval.json", "w"), indent=1)
