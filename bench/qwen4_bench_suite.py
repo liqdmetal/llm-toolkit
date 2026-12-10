@@ -36,7 +36,43 @@ import urllib.request
 FILLER = ("The tide tables for the outer harbour were revised again this season, and the "
           "harbourmaster noted that the dredging schedule would shift by two weeks. ")
 FILLER_TOKENS = 29   # measured: one FILLER block on the Qwen4 tokenizer
+# What the endpoint says it served, not what we asked for. Populated by chat();
+# drained by main() into the receipt. See attribution_of().
+SERVED_MODELS = set()
 
+
+def attribution_of(requested_model, served_models):
+    """Did the endpoint serve the model this receipt names? THREE states.
+
+    MEASURED 2026-12-10 against the live 3090 lane at :18451: it answers 200
+    to ANY model id and substitutes whatever it has loaded. Requesting
+    `qwen4-35b-a3b-darkfrost-1m`, `qwen4-35b-a3b-1m-q4kxl`, and the nonsense
+    `totally-made-up-model-xyz` ALL returned
+    `qwen4-35b-a3b-darkfrost-3090` with prompt_tokens 23 and HTTP 200. A receipt
+    that names only the requested id therefore reports a model it never
+    measured, and the run is indistinguishable from a correct one.
+
+    The three states are stated apart on purpose, because collapsing them is
+    exactly how a silent substitution becomes a clean-looking result:
+      reported_match  every response named the requested model
+      substituted     the endpoint named a DIFFERENT model, so this receipt's
+                      `model` line and this run do not describe the same thing
+      not_reported    no response carried a `model` field, so nothing was ever
+                      established. NOT a pass: unknown is not matching.
+    """
+    served = sorted(m for m in (served_models or ()) if m)
+    if not served:
+        verdict = "not_reported"
+        note = "no response stated a model; the served model is unknown"
+    elif served == [requested_model]:
+        verdict = "reported_match"
+        note = "every response named the requested model"
+    else:
+        verdict = "substituted"
+        note = ("the endpoint served a model this receipt did not name: "
+                + ", ".join(served))
+    return {"requested_model": requested_model, "served_models": served,
+            "verdict": verdict, "note": note}
 
 # ---------------------------------------------------------------- transport
 def chat(url, model, messages, max_tokens=256, temperature=0, timeout=1800, extra=None):
@@ -66,11 +102,16 @@ def chat(url, model, messages, max_tokens=256, temperature=0, timeout=1800, extr
     reasoning = msg.get("reasoning_content") or ""
     text = content if content.strip() else reasoning
     u = d.get("usage") or {}
+    # THE ENDPOINT'S OWN CLAIM ABOUT ITSELF, recorded rather than inferred.
+    served = d.get("model")
+    if served:
+        SERVED_MODELS.add(served)
     return {"text": text.strip(), "content": content.strip(), "reasoning": reasoning.strip(),
             "tool_calls": msg.get("tool_calls") or [],
             "prompt_tokens": u.get("prompt_tokens") or 0,
             "completion_tokens": u.get("completion_tokens") or 0, "wall": wall,
-            "tok_s": (u.get("completion_tokens") or 0) / wall if wall else 0.0}
+            "tok_s": (u.get("completion_tokens") or 0) / wall if wall else 0.0,
+            "served_model": served}
 
 
 def doc_tokens(target_tokens):
@@ -715,6 +756,10 @@ def main():
 
     out = {"when": time.strftime("%Y-%m-%dT%H:%M:%S"), "url": a.url, "model": a.model,
            "suite": a.suite, "gpu_telemetry": "off (remote)" if a.remote else "local", "weights": winfo, "results": results}
+    out["served_models"] = sorted(SERVED_MODELS)
+    out["attribution"] = attribution_of(a.model, SERVED_MODELS)
+    if out["attribution"]["verdict"] == "substituted":
+        print("ATTRIBUTION " + out["attribution"]["note"])
     path = a.out or "qwen4-bench-%s.json" % out["when"].replace(":", "")
     with open(path, "w", encoding="utf-8") as f:
         json.dump(out, f, indent=2, default=str)
