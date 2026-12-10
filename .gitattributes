@@ -1,1 +1,4 @@
 *.sh text eol=lf
+*.safetensors filter=lfs diff=lfs merge=lfs -text
+models/opendecider/**/*.safetensors filter=lfs diff=lfs merge=lfs -text
+models/opendecider/**/*.safetensors filter=lfs diff=lfs merge=lfs -text

@@ -137,7 +137,23 @@ def quality(n=32, mt=64):
 
 
 def concurrency(prompt, nreq=4, mt=128):
-    """Aggregate throughput with nreq requests in flight - the only honest test of --slots."""
+    """Aggregate throughput with nreq requests in flight - the only honest test of --slots.
+
+    A FAILED REQUEST IS NOT A ZERO-TOKEN REQUEST. The first version recorded each
+    failure as ``{"ctok": 0}`` and summed the rest, so an aggregate over a PARTIAL
+    population was published under a label naming the full one: measured on blob
+    ``c104b489``, 2 of 4 requests failing yielded ``reqs: 4, tokens: 512`` and an
+    ``aggregate_tps`` computed from half the tokens, with the two failures written
+    under an ``err`` key that nothing read. The number was wrong AND unlabelled,
+    which is the shape this tree keeps paying for: a partial reading rendered as a
+    complete one.
+
+    So the aggregate is now published only when every request answered. When any
+    failed, ``aggregate_tps`` is None and the receipt carries the failure count, so
+    "this lane dropped requests" can never read as "this lane is slow" or as a
+    throughput figure. ``ok``/``failed`` are published either way: a run where all
+    four answered and a run where none did must not render identically.
+    """
     import threading
     out = [None] * nreq
 
@@ -145,16 +161,21 @@ def concurrency(prompt, nreq=4, mt=128):
         try:
             out[i] = call(prompt, mt)
         except Exception as e:
-            out[i] = {"ctok": 0, "err": str(e)}
+            out[i] = {"ctok": 0, "err": "%s: %s" % (type(e).__name__, e)}
 
     t0 = time.time()
     th = [threading.Thread(target=w, args=(i,)) for i in range(nreq)]
     [t.start() for t in th]
     [t.join() for t in th]
     wall = time.time() - t0
-    toks = sum((o or {}).get("ctok") or 0 for o in out)
-    return {"reqs": nreq, "tokens": toks, "wall": round(wall, 2),
-            "aggregate_tps": round(toks / max(wall, 1e-6), 1)}
+    ok = [o for o in out if o is not None and not (o or {}).get("err")]
+    failed = nreq - len(ok)
+    toks = sum((o or {}).get("ctok") or 0 for o in ok)
+    aggregate = round(toks / max(wall, 1e-6), 1) if failed == 0 else None
+    return {"reqs": nreq, "ok": len(ok), "failed": failed,
+            "tokens": toks, "wall": round(wall, 2),
+            "aggregate_tps": aggregate,
+            "errors": [o.get("err") for o in out if (o or {}).get("err")][:4]}
 
 
 VARIANTS = [
@@ -215,6 +236,7 @@ def main():
                 "long_decode_tps": round(med([l["decode_tps"] for l in lngs]), 1),
                 "long_spread": [round(l["decode_tps"], 1) for l in lngs],
                 "conc4_aggregate_tps": conc["aggregate_tps"], "conc4_wall": conc["wall"],
+                "conc4_ok": conc["ok"], "conc4_failed": conc["failed"],
                 "vram_mib": vram(), "quality": q,
             }
             if base_letters and q["letters"] != base_letters:
