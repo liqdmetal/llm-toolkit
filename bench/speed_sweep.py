@@ -119,9 +119,25 @@ def call(prompt, max_tokens, timeout=1800):
 
 def quality(n=32, mt=64):
     """n fixed MMLU-Pro items with known answers: scored, not just fingerprinted.
-    mt must be large enough for the letter to land: at 12 tokens the model burns the
-    budget on preamble and returns '', which recorded a '?' and faked a drift flag."""
+
+    AN UNPARSEABLE ANSWER IS NOT A WRONG ANSWER. The score used to be published
+    only as ``correct`` over ``n``, so a model that burned its budget on preamble
+    and returned nothing recorded ``'?'``, scored zero, and rendered exactly like
+    a model that answered every question wrongly. This docstring used to note the
+    symptom ("which recorded a '?' and faked a drift flag") and answer it by
+    telling the operator to raise ``mt``: that asks a human to notice a silent
+    collapse, which is the shape this tree keeps paying for.
+
+    So the reading is split. ``letters`` still carries one entry per item, ``'?'``
+    for an unreadable reply, because a packet of letters is the checkable record.
+    But ``unanswered`` counts those separately, ``scored`` names the population
+    that actually answered, and ``correct`` is published beside the denominator it
+    belongs to. A run where nothing parsed therefore cannot read as a low score:
+    ``scored: 0`` and ``unanswered: 32`` say the model was not measured, while
+    ``correct: 0, unanswered: 0, scored: 32`` says it was and got none right.
+    """
     letters, right = [], 0
+    unanswered = 0
     for i, line in enumerate(open(MMLU, encoding="utf-8")):
         if i >= n:
             break
@@ -131,9 +147,12 @@ def quality(n=32, mt=64):
              "Question: %s\n\n%s\n\nLetter:" % (d["question"], opts))
         m = re.findall(r"[A-J]", call(p, mt)["text"].upper())
         letters.append(m[-1] if m else "?")
-        if letters[-1] == str(d.get("answer", "")).upper():
+        if not m:
+            unanswered += 1
+        elif letters[-1] == str(d.get("answer", "")).upper():
             right += 1
-    return {"letters": letters, "correct": right, "n": n}
+    return {"letters": letters, "correct": right, "n": n,
+            "unanswered": unanswered, "scored": n - unanswered}
 
 
 def concurrency(prompt, nreq=4, mt=128):
