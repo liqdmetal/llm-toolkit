@@ -54,6 +54,34 @@ import urllib.request
 LANE_URL_ENV_PREFIX = "BENCH_LANE_URL_"
 LANE_KEY_ENV_PREFIX = "BENCH_LANE_KEY_"
 
+# RFC 5737 TEST-NET blocks. A committed file cannot carry the real addresses, so
+# the roster above holds these and an environment override supplies the truth.
+# A dial to one of them can never answer, because no host is there to answer.
+#
+# MEASURED 2026-12-10 through the real render(), with no override set:
+#
+#   | l5090-vllm | q27b-int4 | **FAILED** | -- | -- | URLError: <urlopen ... |
+#   | l3090-vllm | q27b-fast | **FAILED** | -- | -- | URLError: <urlopen ... |
+#
+# Both lanes were UNCONFIGURED on this machine, not down. The table printed the
+# one word a configured lane that crashed prints, so a router reading it cannot
+# tell "there is no address here" from "the host is dead" -- and the remedy
+# differs: set a variable versus fix a box. That is the same collapse the 401
+# arm above already refuses, one state further out.
+RFC5737_PREFIXES = ("http://203.0.113.", "https://203.0.113.",
+                    "http://198.51.100.", "https://198.51.100.",
+                    "http://192.0.2.", "https://192.0.2.")
+
+
+def is_testnet_placeholder(base):
+    """True when `base` is a redacted stand-in rather than a real endpoint."""
+    return str(base).startswith(RFC5737_PREFIXES)
+
+
+def lane_override(lane_name):
+    """The variable a caller sets to point this lane at a real host."""
+    return lane_env_name(lane_name, LANE_URL_ENV_PREFIX)
+
 LANES = [
     # name,          base url,                        model,            kind
     ("nous",         "http://127.0.0.1:8099",         "upstage/solar-mini-4-5", "openai"),
@@ -323,6 +351,11 @@ def measure_concurrency(lane, levels, reps):
     base, api_key = lane_target(lane)
     row = {"lane": name, "model": model, "base_url": base,
            "auth": "key" if api_key else "none", "arms": []}
+    if is_testnet_placeholder(base):
+        row["unconfigured"] = True
+        row["error"] = ("no address: the roster entry is an RFC 5737 "
+                        "placeholder and %s is unset" % lane_override(name))
+        return row
     for c in levels:
         rounds = [concurrent_round(base, model, c, api_key=api_key)
                   for _ in range(reps)]
@@ -350,6 +383,10 @@ def render_concurrency(rows):
     out = ["| lane | concurrency | agg tok/s | drift | per-req tok/s | failed |",
            "|---|---|---|---|---|---|"]
     for r in rows:
+        if r.get("unconfigured"):
+            out.append(f"| {r['lane']} | — | — | — | — | — "
+                       f"(not configured: set {lane_override(r['lane'])}) |")
+            continue
         for a in r.get("arms", []):
             agg = (f"{a['agg_tok_s']:.1f}" if a.get("agg_tok_s") is not None
                    else "—")
@@ -366,6 +403,12 @@ def measure(lane, reps):
     base, api_key = lane_target(lane)
     row = {"lane": name, "model": model, "kind": kind,
            "base_url": base, "auth": "key" if api_key else "none"}
+    if is_testnet_placeholder(base):
+        # NOT FAILED, and nothing was dialled. There is no host to dial.
+        row["unconfigured"] = True
+        row["error"] = ("no address: the roster entry is an RFC 5737 "
+                        "placeholder and %s is unset" % lane_override(name))
+        return row
     if kind == "ollama":
         res = ollama_residency(base)
         row["residency"] = res
@@ -439,6 +482,12 @@ def render(rows):
     out.append("| lane | model | decode tok/s | drift | prefill tok/s | on GPU |")
     out.append("|---|---|---|---|---|---|")
     for r in rows:
+        if r.get("unconfigured"):
+            # Three causes, three words. Nothing was dialled here, so this is
+            # not the FAILED arm and not the needs-a-key arm.
+            out.append(f"| {r['lane']} | {r['model']} | **not configured** | "
+                       f"— | — | set {lane_override(r['lane'])} |")
+            continue
         if r.get("error"):
             # TWO CAUSES, TWO WORDS -- and the arm below was DEAD CODE, which made
             # both render as a third thing entirely. The 401 fix inserted its
