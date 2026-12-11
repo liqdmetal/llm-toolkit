@@ -1,0 +1,250 @@
+"""Can a lane that answers ``/v1/models`` actually GENERATE? Measure, don't assume.
+
+THE DEFECT THIS EXISTS FOR
+--------------------------
+MEASURED 2026-12-11 from this box, through the real endpoints:
+
+    lane              /v1/models                       14-token generation
+    loop :18451       200, 1 model                     OK, 0.27 s, finish=stop
+    3090 :11434       200, 2 models                    TIMEOUT after 90 s
+
+The 3090's ollama lane answered the availability probe and could not complete a
+fourteen-token reply. Any tool that reads ``/v1/models`` as "this lane is up"
+scores that lane as capacity, dispatches to it, and loses the work.
+
+WHY IT IS THE STANDING DEFECT CLASS, NOT AN ODDITY
+--------------------------------------------------
+``bench/strata_sweep.py:110`` polls ``/v1/models`` and returns ``None`` when it
+gets a 200 -- its readiness verdict. So a models-only lane is indistinguishable
+from a serving lane to the only readiness check in this repo. The same shape was
+already recorded here on three other axes (dtype_preflight's "every liveness
+probe passes", ``bench_local`` residency, ``vllm_canary``'s absent-vs-zero rule):
+a probe that answers a DIFFERENT question than the one its verdict implies.
+
+THE RULE, STATED SO IT CANNOT DRIFT
+-----------------------------------
+A lane is AVAILABLE only if it both lists a model AND completes a generation.
+``/v1/models`` answers "is an HTTP server there and does it have a model
+configured" -- which is why ollama answers it for a model whose weights are not
+resident. This module therefore refuses to call that state anything but
+MODELS_ONLY, and states the generation attempt's outcome beside it.
+
+WHY A SHORT GENERATION BUDGET IS PART OF THE MEASUREMENT
+--------------------------------------------------------
+The 3090 took more than 90 s to fail a 14-token request. A liveness probe that
+inherits a 300 s decode budget is a probe that hangs. The default here is 20 s,
+which is four orders of magnitude above the 0.27 s a working lane took, and the
+timeout is stated in the verdict rather than being a hidden default.
+
+WHAT IS DELIBERATELY NOT CLAIMED
+--------------------------------
+MODELS_ONLY is not "broken". It is "not proved able to answer". A slow lane that
+exceeds the budget lands there too, and the verdict says which it was: the
+generation attempt's own error text is carried through, so "timed out" and
+"returned an HTTP error" never collapse into one word.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+import urllib.error
+import urllib.request
+
+#: A working lane answered in 0.27 s (measured 2026-12-11). 20 s is 74x that, so
+#: a timeout here is a statement about the lane, not about impatience.
+GEN_TIMEOUT = 20.0
+MODELS_TIMEOUT = 6.0
+
+#: The four states a lane can be in, and nothing else. No fifth "unknown": an
+#: unmeasured lane is UNREACHABLE with the reason named, never a silent pass.
+AVAILABLE = "AVAILABLE"
+MODELS_ONLY = "MODELS_ONLY"
+ANSWERLESS = "ANSWERLESS"
+REFUSED = "REFUSED"
+UNREACHABLE = "UNREACHABLE"
+
+STATES = (AVAILABLE, MODELS_ONLY, ANSWERLESS, REFUSED, UNREACHABLE)
+
+
+def _request(url, payload=None, timeout=MODELS_TIMEOUT, api_key=None):
+    """One HTTP call. Returns (status_or_None, body_or_error_text)."""
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = "Bearer " + api_key
+    data = None if payload is None else json.dumps(payload).encode()
+    req = urllib.request.Request(url, data=data, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        return exc.code, "HTTP %s" % exc.code
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return None, "%s: %s" % (type(exc).__name__, str(exc)[:120])
+
+
+def list_models(base, api_key=None):
+    """The ids a lane advertises, or an error. Never returns [] for a failure.
+
+    A failure is (None, reason) and an empty list is ([], None): "the server
+    answered and has no model" is a different fact from "nothing answered". A
+    caller that folds them reports a down lane as an idle one.
+    """
+    status, body = _request(base.rstrip("/") + "/v1/models", api_key=api_key)
+    if status is None:
+        return None, body
+    if status != 200:
+        return None, body
+    try:
+        doc = json.loads(body)
+    except ValueError as exc:
+        return None, "unparseable /v1/models body: %s" % exc
+    ids = [m.get("id") for m in doc.get("data") or [] if isinstance(m, dict)]
+    return [i for i in ids if i], None
+
+
+def generate(base, model, prompt="Reply with exactly: OK", max_tokens=16,
+             timeout=GEN_TIMEOUT, api_key=None):
+    """One greedy generation. Returns a verdict dict; states its own outcome.
+
+    ``reached`` is False only when no HTTP answer came back at all -- that is
+    the one case where we cannot say whether the model produced anything.
+    """
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": max_tokens,
+        "temperature": 0,
+        "stream": False,
+    }
+    started = time.time()
+    status, body = _request(base.rstrip("/") + "/v1/chat/completions",
+                            payload=payload, timeout=timeout, api_key=api_key)
+    elapsed = round(time.time() - started, 3)
+    if status is None:
+        return {"reached": False, "seconds": elapsed, "error": body,
+                "content": None, "finish_reason": None, "completion_tokens": None}
+    if status != 200:
+        return {"reached": False, "seconds": elapsed, "error": body,
+                "content": None, "finish_reason": None, "completion_tokens": None}
+    try:
+        doc = json.loads(body)
+    except ValueError as exc:
+        return {"reached": True, "seconds": elapsed,
+                "error": "unparseable body: %s" % exc, "content": None,
+                "finish_reason": None, "completion_tokens": None}
+    choice = (doc.get("choices") or [{}])[0] or {}
+    message = choice.get("message") or {}
+    content = message.get("content")
+    usage = doc.get("usage") or {}
+    return {
+        "reached": True,
+        "seconds": elapsed,
+        "error": None,
+        "content": content,
+        "finish_reason": choice.get("finish_reason"),
+        # absent stays None: a reply with no usage block did not complete zero
+        # tokens, it reported nothing.
+        "completion_tokens": usage.get("completion_tokens"),
+        "served_model": doc.get("model"),
+    }
+
+
+def classify(models_state, gen):
+    """The verdict, from two measurements that are kept separate until here."""
+    ids, models_error = models_state
+    if ids is None:
+        # No model list. Distinguish a REFUSAL from silence, because their
+        # remedies are opposite: fix the credential versus fix the route.
+        if models_error and models_error.startswith("HTTP 401"):
+            return REFUSED, "the endpoint answered 401; a key is required"
+        if models_error and models_error.startswith("HTTP "):
+            return REFUSED, "the endpoint answered %s" % models_error[5:]
+        return UNREACHABLE, "nothing answered /v1/models (%s)" % (models_error or "")
+    if not ids:
+        return MODELS_ONLY, ("the lane answered /v1/models with zero models, so "
+                             "it cannot be asked to generate")
+    if not gen.get("reached"):
+        return MODELS_ONLY, (
+            "/v1/models lists %d model(s) but the generation never came back "
+            "(%s) -- the availability probe answers a different question"
+            % (len(ids), gen.get("error") or "no answer"))
+    if not (gen.get("content") or "").strip():
+        return ANSWERLESS, (
+            "the generation completed in %.3fs but returned no answer text "
+            "(finish_reason=%r, completion_tokens=%r); tokens billed into "
+            "reasoning are not an answer"
+            % (gen.get("seconds") or 0.0, gen.get("finish_reason"),
+               gen.get("completion_tokens")))
+    return AVAILABLE, ("listed %d model(s) and answered in %.3fs"
+                       % (len(ids), gen.get("seconds") or 0.0))
+
+
+def probe(base, model=None, api_key=None, gen_timeout=GEN_TIMEOUT):
+    """Probe one lane and return everything the verdict was computed from."""
+    ids, models_error = list_models(base, api_key=api_key)
+    if ids and model is None:
+        model = ids[0]
+    gen = {}
+    if ids and model:
+        gen = generate(base, model, timeout=gen_timeout, api_key=api_key)
+    elif ids:
+        gen = {"reached": False, "error": "no model name to ask for",
+               "seconds": None, "content": None, "finish_reason": None,
+               "completion_tokens": None}
+    state, reason = classify((ids, models_error), gen)
+    return {
+        "base": base,
+        "model": model,
+        "models": ids,
+        "models_error": models_error,
+        "generation": gen,
+        "state": state,
+        "reason": reason,
+    }
+
+
+def render(rows):
+    """One line per lane. Every state is printed, including the clean one."""
+    out = ["%-22s %-12s %s" % ("lane", "state", "why")]
+    for row in rows:
+        out.append("%-22s %-12s %s"
+                   % (row["base"], row["state"], row["reason"]))
+    available = sum(1 for r in rows if r["state"] == AVAILABLE)
+    out.append("")
+    out.append("%d of %d lane(s) AVAILABLE. A lane is AVAILABLE only if it "
+               "listed a model AND completed a generation; /v1/models alone is "
+               "MODELS_ONLY, which is not capacity." % (available, len(rows)))
+    return "\n".join(out)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--base", action="append", required=True,
+                    help="Lane base URL, repeatable (e.g. http://127.0.0.1:18451)")
+    ap.add_argument("--model", default=None,
+                    help="Model id to ask for; defaults to the first listed")
+    ap.add_argument("--gen-timeout", type=float, default=GEN_TIMEOUT)
+    ap.add_argument("--json", action="store_true")
+    args = ap.parse_args(argv)
+
+    if not 1.0 <= args.gen_timeout <= 300.0:
+        raise SystemExit("--gen-timeout must be 1..300 s; a liveness probe that "
+                         "inherits a decode budget is a probe that hangs")
+
+    rows = [probe(base, model=args.model, gen_timeout=args.gen_timeout)
+            for base in args.base]
+    if args.json:
+        print(json.dumps({"lanes": rows,
+                          "available": sum(1 for r in rows
+                                           if r["state"] == AVAILABLE)}, indent=2))
+    else:
+        print(render(rows))
+
+    # Nonzero when any lane is not usable capacity, so this can gate a router.
+    return 0 if all(r["state"] == AVAILABLE for r in rows) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
