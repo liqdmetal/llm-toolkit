@@ -167,7 +167,65 @@ def generate(base, model, prompt="Reply with exactly: OK", max_tokens=16,
     }
 
 
-def classify(models_state, gen):
+DECODE_SMALL_TOKENS = 2
+DECODE_LARGE_TOKENS = 34
+
+
+def measure_decode(base, model, api_key=None, timeout=GEN_TIMEOUT,
+                   small_tokens=DECODE_SMALL_TOKENS,
+                   large_tokens=DECODE_LARGE_TOKENS):
+    """Decode rate by DELTA -- the only number this module will call a rate.
+
+    A single call's ``completion_tokens / elapsed`` is NOT a decode rate: it
+    carries prefill, queueing and the fixed per-request cost, and for a short
+    completion those dominate the arithmetic entirely. Two calls that differ
+    only in ``max_tokens`` cancel every constant cost, so the difference in
+    completion tokens over the difference in elapsed time is the marginal cost
+    of one token. That is what is reported here and nothing else.
+
+    Every way the delta can fail is a stated ``reason`` with ``tps`` None, never
+    a zero: a lane that reports no usage, and a lane that stopped at the same
+    cap in both arms, would both divide by zero and print 0.0 tok/s -- an
+    unmeasured lane and an infinitely slow one read the same.
+    """
+    small = generate(base, model, max_tokens=small_tokens, timeout=timeout,
+                     api_key=api_key)
+    large = generate(base, model, max_tokens=large_tokens, timeout=timeout,
+                     api_key=api_key)
+    out = {"tps": None, "method": "delta",
+           "small_tokens": small.get("completion_tokens"),
+           "large_tokens": large.get("completion_tokens"),
+           "small_seconds": small.get("seconds"),
+           "large_seconds": large.get("seconds"),
+           "tokens_delta": None, "seconds_delta": None, "reason": None}
+    for label, arm in (("small", small), ("large", large)):
+        if not arm.get("reached"):
+            out["reason"] = ("the %s arm never answered (%s), so there is no "
+                             "pair to difference" % (label, arm.get("error") or "no answer"))
+            return out
+        if arm.get("completion_tokens") is None:
+            out["reason"] = ("the %s arm answered but reported no "
+                             "usage.completion_tokens, so there is no token count to "
+                             "difference -- an absent count is not zero" % label)
+            return out
+    tokens_delta = out["large_tokens"] - out["small_tokens"]
+    seconds_delta = (large.get("seconds") or 0.0) - (small.get("seconds") or 0.0)
+    out["tokens_delta"] = tokens_delta
+    out["seconds_delta"] = round(seconds_delta, 3)
+    if tokens_delta <= 0:
+        out["reason"] = ("both arms completed the same %d token(s) -- the lane stopped "
+                         "at its own cap, so the difference carries no decode time and "
+                         "no rate is attributable" % out["large_tokens"])
+        return out
+    if seconds_delta <= 0:
+        out["reason"] = ("the arm asking for %d more token(s) was not slower (%.3fs), "
+                         "so no decode time is attributable" % (tokens_delta, seconds_delta))
+        return out
+    out["tps"] = round(tokens_delta / seconds_delta, 2)
+    return out
+
+
+def classify(models_state, gen, decode=None):
     """The verdict, from two measurements that are kept separate until here."""
     ids, models_error = models_state
     if ids is None:
@@ -200,11 +258,21 @@ def classify(models_state, gen):
             "reasoning are not an answer"
             % (gen.get("seconds") or 0.0, gen.get("finish_reason"),
                gen.get("completion_tokens")))
-    return AVAILABLE, ("listed %d model(s) and answered in %.3fs"
-                       % (len(ids), gen.get("seconds") or 0.0))
+    if decode is not None and decode.get("tps") is not None:
+        tail = ("; decode %.2f tok/s by delta (%d token(s) over %.3fs, not "
+                "tokens/wall)" % (decode["tps"], decode["tokens_delta"],
+                                  decode["seconds_delta"]))
+    elif decode is not None:
+        tail = ("; decode NOT measured (%s) -- the elapsed time above is not a "
+                "decode rate" % decode.get("reason"))
+    else:
+        tail = "; elapsed time is not a decode rate (run --decode-rate for one)"
+    return AVAILABLE, ("listed %d model(s) and answered in %.3fs%s"
+                       % (len(ids), gen.get("seconds") or 0.0, tail))
 
 
-def probe(base, model=None, api_key=None, gen_timeout=GEN_TIMEOUT):
+def probe(base, model=None, api_key=None, gen_timeout=GEN_TIMEOUT,
+          measure_decode_rate=False):
     """Probe one lane and return everything the verdict was computed from.
 
     When ``model`` is not named, every advertised id is tried in the order the
@@ -241,7 +309,11 @@ def probe(base, model=None, api_key=None, gen_timeout=GEN_TIMEOUT):
                "status": None, "model": None, "seconds": None,
                "content": None, "finish_reason": None,
                "completion_tokens": None}
-    state, reason = classify((ids, models_error), gen)
+    decode = None
+    if measure_decode_rate and ids and chosen is not None:
+        decode = globals()["measure_decode"](base, chosen, api_key=api_key,
+                                             timeout=gen_timeout)
+    state, reason = classify((ids, models_error), gen, decode=decode)
     return {
         "base": base,
         "model": chosen,
@@ -249,6 +321,7 @@ def probe(base, model=None, api_key=None, gen_timeout=GEN_TIMEOUT):
         "models_error": models_error,
         "attempts": attempts,
         "generation": gen,
+        "decode": decode,
         "state": state,
         "reason": reason,
     }
@@ -275,6 +348,9 @@ def main(argv=None):
     ap.add_argument("--model", default=None,
                     help="Model id to ask for; defaults to the first listed")
     ap.add_argument("--gen-timeout", type=float, default=GEN_TIMEOUT)
+    ap.add_argument("--decode-rate", action="store_true",
+                    help="measure decode by the DELTA method (two generations per "
+                         "lane); the rate is never derived from tokens/wall")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
 
@@ -282,7 +358,8 @@ def main(argv=None):
         raise SystemExit("--gen-timeout must be 1..300 s; a liveness probe that "
                          "inherits a decode budget is a probe that hangs")
 
-    rows = [probe(base, model=args.model, gen_timeout=args.gen_timeout)
+    rows = [probe(base, model=args.model, gen_timeout=args.gen_timeout,
+                  measure_decode_rate=args.decode_rate)
             for base in args.base]
     if args.json:
         print(json.dumps({"lanes": rows,
