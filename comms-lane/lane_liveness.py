@@ -74,6 +74,33 @@ STATES = (AVAILABLE, MODELS_ONLY, MODEL_REFUSED, ANSWERLESS, REFUSED,
           UNREACHABLE)
 
 
+#: How much of an HTTP error body is carried into a verdict. A lane that fails
+#: to allocate says so in its first few hundred characters; the rest is stack.
+ERROR_CAUSE_CHARS = 400
+
+
+def _error_cause(exc):
+    """The server's own words for a failed request, bounded, or a stated blank.
+
+    Never raises and never returns an empty string: a body that cannot be read
+    is a fact about the body and is said as one, rather than silently becoming
+    "no cause".
+    """
+    try:
+        raw = exc.read()
+    except Exception as read_failure:
+        return "body unreadable (%s)" % type(read_failure).__name__
+    if not raw:
+        return "empty body"
+    text = raw.decode("utf-8", "replace").strip()
+    if not text:
+        return "empty body"
+    text = " ".join(text.split())
+    if len(text) > ERROR_CAUSE_CHARS:
+        return text[:ERROR_CAUSE_CHARS] + "..."
+    return text
+
+
 def _request(url, payload=None, timeout=MODELS_TIMEOUT, api_key=None):
     """One HTTP call. Returns (status_or_None, body_or_error_text)."""
     headers = {"Content-Type": "application/json"}
@@ -85,7 +112,15 @@ def _request(url, payload=None, timeout=MODELS_TIMEOUT, api_key=None):
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return resp.status, resp.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
-        return exc.code, "HTTP %s" % exc.code
+        # The STATUS is the verdict; the BODY is the cause. Keeping only the
+        # code threw the cause away: MEASURED 2026-12-12, the 3090 answers 500
+        # after ~112 s with "llama-server process has terminated ... failed to
+        # allocate Vulkan0 buffer of size 180162560 ... failed to allocate
+        # compute pp buffers" and this function returned the 8-byte string
+        # "HTTP 500". The one fact that says WHICH component to restart was in
+        # the body and was dropped. Still prefixed "HTTP <code>" so every
+        # existing startswith() reader and every log keeps its meaning.
+        return exc.code, "HTTP %s: %s" % (exc.code, _error_cause(exc))
     except (urllib.error.URLError, OSError, ValueError) as exc:
         return None, "%s: %s" % (type(exc).__name__, str(exc)[:120])
 
