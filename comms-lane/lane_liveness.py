@@ -90,6 +90,32 @@ def _request(url, payload=None, timeout=MODELS_TIMEOUT, api_key=None):
         return None, "%s: %s" % (type(exc).__name__, str(exc)[:120])
 
 
+def _api_root(base):
+    """The base with any trailing ``/v1`` removed, so one join cannot double it.
+
+    MEASURED 2026-12-23 on DESKTOP-V52NF2O: `--base http://192.168.1.124:11434/v1`
+    -- the spelling the CLI's own help invites, since every lane documents its
+    endpoint as `<addr>/v1` -- produced `GET /v1/v1/models`, ollama answered
+    **404**, and the verdict was
+
+        REFUSED, "the endpoint answered 404"
+
+    for a lane whose `/v1/models` answers **200 with 2 models**. The probe blamed
+    the LANE for its own path, and REFUSED reads as "fix the credential" in the
+    state ladder, so a caller following the help text was told to repair the
+    wrong thing.
+
+    The same doubling hit `generate()`, which meant a lane spelled both ways
+    could list nothing and generate nothing while being perfectly healthy. A
+    normalizer is not a convenience here: the state ladder has no slot for "the
+    probe built a bad URL", so the bug had to be impossible rather than reported.
+    """
+    root = (base or "").rstrip("/")
+    if root.endswith("/v1"):
+        root = root[: -len("/v1")]
+    return root
+
+
 def list_models(base, api_key=None):
     """The ids a lane advertises, or an error. Never returns [] for a failure.
 
@@ -97,7 +123,7 @@ def list_models(base, api_key=None):
     answered and has no model" is a different fact from "nothing answered". A
     caller that folds them reports a down lane as an idle one.
     """
-    status, body = _request(base.rstrip("/") + "/v1/models", api_key=api_key)
+    status, body = _request(_api_root(base) + "/v1/models", api_key=api_key)
     if status is None:
         return None, body
     if status != 200:
@@ -125,7 +151,7 @@ def generate(base, model, prompt="Reply with exactly: OK", max_tokens=16,
         "stream": False,
     }
     started = time.time()
-    status, body = _request(base.rstrip("/") + "/v1/chat/completions",
+    status, body = _request(_api_root(base) + "/v1/chat/completions",
                             payload=payload, timeout=timeout, api_key=api_key)
     elapsed = round(time.time() - started, 3)
     if status is None:
