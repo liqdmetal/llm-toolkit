@@ -57,15 +57,21 @@ import urllib.request
 GEN_TIMEOUT = 20.0
 MODELS_TIMEOUT = 6.0
 
-#: The four states a lane can be in, and nothing else. No fifth "unknown": an
+#: The five states a lane can be in, and nothing else. No "unknown": an
 #: unmeasured lane is UNREACHABLE with the reason named, never a silent pass.
+#: MODEL_REFUSED exists so a lane that ANSWERS and rejects the model we asked
+#: is not filed beside one that never answered at all: a lane that 4xx's a chat
+#: completion for one advertised id is reachable capacity with a bad model id
+#: picked, and the fix is "ask another", not "restart the server".
 AVAILABLE = "AVAILABLE"
 MODELS_ONLY = "MODELS_ONLY"
+MODEL_REFUSED = "MODEL_REFUSED"
 ANSWERLESS = "ANSWERLESS"
 REFUSED = "REFUSED"
 UNREACHABLE = "UNREACHABLE"
 
-STATES = (AVAILABLE, MODELS_ONLY, ANSWERLESS, REFUSED, UNREACHABLE)
+STATES = (AVAILABLE, MODELS_ONLY, MODEL_REFUSED, ANSWERLESS, REFUSED,
+          UNREACHABLE)
 
 
 def _request(url, payload=None, timeout=MODELS_TIMEOUT, api_key=None):
@@ -124,15 +130,23 @@ def generate(base, model, prompt="Reply with exactly: OK", max_tokens=16,
     elapsed = round(time.time() - started, 3)
     if status is None:
         return {"reached": False, "seconds": elapsed, "error": body,
-                "content": None, "finish_reason": None, "completion_tokens": None}
+                "status": None, "model": model,
+                "content": None, "finish_reason": None,
+                "completion_tokens": None}
     if status != 200:
+        # status is carried, not folded into the error text: a 4xx is the model
+        # being refused and a 5xx/None is the lane failing, and only the status
+        # tells them apart after the fact.
         return {"reached": False, "seconds": elapsed, "error": body,
-                "content": None, "finish_reason": None, "completion_tokens": None}
+                "status": status, "model": model,
+                "content": None, "finish_reason": None,
+                "completion_tokens": None}
     try:
         doc = json.loads(body)
     except ValueError as exc:
         return {"reached": True, "seconds": elapsed,
-                "error": "unparseable body: %s" % exc, "content": None,
+                "error": "unparseable body: %s" % exc, "status": status,
+                "model": model, "content": None,
                 "finish_reason": None, "completion_tokens": None}
     choice = (doc.get("choices") or [{}])[0] or {}
     message = choice.get("message") or {}
@@ -142,6 +156,8 @@ def generate(base, model, prompt="Reply with exactly: OK", max_tokens=16,
         "reached": True,
         "seconds": elapsed,
         "error": None,
+        "status": status,
+        "model": model,
         "content": content,
         "finish_reason": choice.get("finish_reason"),
         # absent stays None: a reply with no usage block did not complete zero
@@ -166,6 +182,13 @@ def classify(models_state, gen):
         return MODELS_ONLY, ("the lane answered /v1/models with zero models, so "
                              "it cannot be asked to generate")
     if not gen.get("reached"):
+        status = gen.get("status")
+        if status is not None and 400 <= status < 500:
+            return MODEL_REFUSED, (
+                "/v1/models lists %d model(s) and %r was refused with HTTP %s "
+                "-- the lane answered, so this is a model id it will not serve "
+                "a chat completion for, not a lane that cannot generate"
+                % (len(ids), gen.get("model"), status))
         return MODELS_ONLY, (
             "/v1/models lists %d model(s) but the generation never came back "
             "(%s) -- the availability probe answers a different question"
@@ -182,23 +205,49 @@ def classify(models_state, gen):
 
 
 def probe(base, model=None, api_key=None, gen_timeout=GEN_TIMEOUT):
-    """Probe one lane and return everything the verdict was computed from."""
+    """Probe one lane and return everything the verdict was computed from.
+
+    When ``model`` is not named, every advertised id is tried in the order the
+    lane lists them and the first one the generation endpoint does not refuse
+    is the one asked. A lane that advertises an embedding model beside a chat
+    model must not read MODELS_ONLY because list order put the embedder first:
+    that is the lane's capacity condemned by a choice this probe made.
+
+    Every attempt is kept in ``attempts`` so the report says which ids were
+    asked and how each answered, rather than only which one survived.
+    """
     ids, models_error = list_models(base, api_key=api_key)
-    if ids and model is None:
-        model = ids[0]
+    attempts = []
     gen = {}
-    if ids and model:
-        gen = generate(base, model, timeout=gen_timeout, api_key=api_key)
-    elif ids:
+    chosen = None
+    if ids:
+        candidates = [model] if model else list(ids)
+        last = None
+        for candidate in candidates:
+            attempt = generate(base, candidate, timeout=gen_timeout,
+                               api_key=api_key)
+            attempts.append({"model": candidate,
+                             "status": attempt.get("status"),
+                             "seconds": attempt.get("seconds"),
+                             "error": attempt.get("error")})
+            last = (attempt, candidate)
+            status = attempt.get("status")
+            if not (status is not None and 400 <= status < 500):
+                break          # answered, timed out or errored: stop asking
+        if last is not None:
+            gen, chosen = last
+    elif ids is not None:
         gen = {"reached": False, "error": "no model name to ask for",
-               "seconds": None, "content": None, "finish_reason": None,
+               "status": None, "model": None, "seconds": None,
+               "content": None, "finish_reason": None,
                "completion_tokens": None}
     state, reason = classify((ids, models_error), gen)
     return {
         "base": base,
-        "model": model,
+        "model": chosen,
         "models": ids,
         "models_error": models_error,
+        "attempts": attempts,
         "generation": gen,
         "state": state,
         "reason": reason,
