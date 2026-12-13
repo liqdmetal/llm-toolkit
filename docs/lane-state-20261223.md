@@ -126,3 +126,77 @@ cannot be attributed to a model at all.
 - The 1M context is read off the process command line, not exercised. No needle
   test was run this session.
 - Which model the 5090 should serve remains the owner's call, unchanged.
+
+## CORRECTION, 2026-12-13 07:30-07:45 MST
+
+Probed from Windows first, then on both cards over ssh. The table above is right
+about WHAT answers and wrong about what that means. Three claims must not be
+quoted.
+
+| claim above | measured now |
+|---|---|
+| 3090 `:11434` **open** — answers `/v1/models` | lists models, **cannot generate**: `api/generate` returned `http=000` with an empty body. Two non-lane tenants hold 16,854 + 7,174 MiB of 24,576 |
+| 3090 `:18451` timeout — "not reachable from here" | **serving**, `qwen4-35b-a3b-darkfrost-3090`, 131,072 ctx, bound `0.0.0.0`; blocked only by a firewalld omission |
+| 5090 `:18451` **open** (per the correction above) | binds **`127.0.0.1` only**; firewalld lists `18451/tcp`. Reachable card-side, from nowhere else |
+
+### "Answers `/v1/models`" is not "the lane works"
+
+`curl http://127.0.0.1:11434/api/generate` on the 3090 returns **`http=000`** with
+an empty body while `/api/tags` still lists `qwen3.5:27b` and
+`nomic-embed-text:latest`. So the one lane Windows can dial is the one lane that
+cannot produce a token. The previous measurement caught the same failure and named
+it (`ggml_gallocr_reserve_n_impl: failed to allocate`); nothing has changed, and
+the tenants now hold **24,028 of 24,576 MiB**.
+
+This is the defect the whole doc is exposed to: a model list is a claim about
+configuration, not about capacity. Every row above that says "answers
+`/v1/models`" has been read as a usable lane, and for the 3090 that reading is
+wrong by 100% of its ability to generate.
+
+### The two unreachable lanes are one-line fixes, and they are NOT the same fix
+
+Both cards run a lane the workstation cannot reach, for opposite reasons:
+
+| box | binds | firewalld lists | mismatch |
+|---|---|---|---|
+| 5090 | `127.0.0.1:18451` | `18451/tcp` present | firewall opens a port nothing binds |
+| 3090 | `0.0.0.0:18451` | `8082 8766 11434` — **18451 absent** | lane listens, firewall refuses |
+
+Neither is a dead daemon, and a timeout cannot tell these two apart. The `:8090`
+row above is a third case: nothing is bound to it at all, which is a refusal
+dressed as a timeout.
+
+**A card-local curl to its own LAN address is not evidence of reachability.** On
+the 3090, `curl http://192.168.1.124:18451/v1/models` returns **200** from the card
+itself while the same address from Windows returns nothing. Traffic to a host's
+own address from that host routes internally and never crosses the INPUT chain, so
+that 200 says the process is up, never that the firewall admits anyone. Recording
+it as reachable would have closed this item on a false green.
+
+### The one lane that is serving, measured by DELTA
+
+The 3090's `:18451` answers card-side without an API key and decodes. Four
+interleaved samples per arm, `temperature 0`:
+
+| arm | walls (ms) | mean |
+|---|---|---|
+| 2 tokens | 137, 123, 97, 104 | 115.25 |
+| 130 tokens | 1607, 1585, 1615, 1577 | 1596.00 |
+
+128 extra tokens over **1,480.75 ms** = **86.45 tok/s**. Arm-level drift is
+**40 ms**, which is 2.7% of the effect, so this one is a measurement and not a
+band. Compare the 169.0 tok/s above, taken against a **31,482 ms** drift and
+correctly withdrawn.
+
+This is the number to beat, and it is the 3090, not the 5090: the card holding the
+1M-context lane is at **0% util** with 28,234 MiB of its 32,607 reserved, while the
+card nobody can reach is the one doing work.
+
+### Still not claimed
+
+- No decode rate for the 5090's `:18451`. It requires an API key card-side
+  (`authentication_error` with none supplied) and the key is not in the unit's
+  environment, so it was not guessed at.
+- No figure for the 5090 at all this run: 0% util across the samples, so any rate
+  would measure an idle lane.
+- `:8090` remains unbound. Recorded as nothing listening, not as a route gap.
