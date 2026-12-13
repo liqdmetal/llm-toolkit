@@ -66,3 +66,63 @@ busy with work something is using.
 - The 224.82 tok/s is one DELTA pair on a card already at 94% util. It is a
   lower bound measured under someone else's load, not a capability figure, and
   one pair is not a distribution.
+
+## CORRECTION, 2026-12-13 00:30-00:50 CST
+
+The section above was true when it was measured and is false now. The 5090 changed
+hands between runs, and four of its claims must not be quoted.
+
+| claim above | measured now |
+|---|---|
+| `:18451` **refused**, no process bound | **open**, serves `qwen4-35b-a3b-stock-cvec-4kxl` |
+| served model is `Qwen4-35B-A3B-Heretic-IQ3_XXS` on `:18671`, 65,536 ctx | now `qwen4-35b-a3b-stock-cvec-4kxl` on **`:18451`**, `--max-context 1048576` |
+| supervised by nothing, will not return after reboot | `strata-qwen4-1m.service` **active and enabled**, `strata-lane-watchdog.timer` active, `NRestarts=0` |
+| `224.82 tok/s` | belongs to the process that held the card then; **not comparable** to what runs now |
+
+`:18671` now times out and `:18453` times out, so `llama-server` is gone and the
+basalt lane is not serving. `:8081` and `:18452` refuse. The 3090 still answers on
+`:11434` (`qwen3.5:27b`, `nomic-embed-text:latest`); its `:18451` and `:8090` time
+out from Windows, unchanged. The 5080 `:8080` refuses, correct while the owner
+games.
+
+Card at the time of writing: **100% util, 31,303 of 32,607 MiB**, one compute
+process (`strata`, 31,162 MiB). That is someone else's load, and it is the reason
+nothing below is a capability figure.
+
+### The decode rate is NOT measured
+
+Four interleaved arms at 256 and 1024 `max_tokens`:
+
+| arm | samples (s) | mean | spread |
+|---|---|---|---|
+| 256 | 10.515, 2.588, 13.757, 16.190 | 10.763 | **13.602** |
+| 1024 | 3.452, 3.138, 14.625, 34.619 | 13.959 | **31.482** |
+
+DELTA = 3.196 s for 540 extra tokens = 169.0 tok/s, against a worst-arm drift of
+**31.482 s**. The effect is inside the drift by an order of magnitude, so it is not
+a measurement and is not published as one. Cause is visible in the pid: the lane
+restarted mid-run (995927 -> 997866), which is also why the first two arms carry
+cold-start cost.
+
+The lane's own log states 424.3, 570.2, 577.0 and 224.7 tok/s for individual
+responses. Those are the server's self-report, not a measurement made from here,
+and the 224.7 on a 2-token answer is exactly the fixed-cost artefact this lane's
+own rules say never to publish.
+
+### A bogus model id still gets a 200
+
+The new lane behaves like the old one: `definitely-not-a-model-xyz` returned
+**HTTP 200** with `model: qwen4-35b-a3b-stock-cvec-4kxl`. Substitution did not go
+away with the process.
+
+Census over this repo's own scripts, offline: **28** files post to
+`chat/completions` (**30** posts). **6** call `attribution.record`; **10** read a
+`model` field; **12** do either; **16** do neither, so a number from those 16
+cannot be attributed to a model at all.
+
+## Still not claimed
+
+- No decode rate for the strata lane from this workstation. See above.
+- The 1M context is read off the process command line, not exercised. No needle
+  test was run this session.
+- Which model the 5090 should serve remains the owner's call, unchanged.
