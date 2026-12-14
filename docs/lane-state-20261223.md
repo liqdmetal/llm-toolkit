@@ -200,3 +200,93 @@ card nobody can reach is the one doing work.
 - No figure for the 5090 at all this run: 0% util across the samples, so any rate
   would measure an idle lane.
 - `:8090` remains unbound. Recorded as nothing listening, not as a route gap.
+
+## Corrected 2026-12-13: `:18452` is not empty, and the rule above rests on an unnamed signal
+
+Two things in this document are wrong. Both were found by probing the boxes
+again, not by re-reading it.
+
+### 1. `:18452` on the 5090 says "nothing bound". A tunnel is bound.
+
+The table row reads:
+
+    | 5090 | `192.168.1.232:18452` | refused | firewalld lists it; nothing bound |
+
+Refused from Windows is correct. "Nothing bound" is false. Card-side:
+
+    LISTEN 127.0.0.1:18452  users:(("ssh",pid=877134,fd=4))
+
+and that process is
+
+    /usr/bin/ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30         -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new         -L 127.0.0.1:18452:127.0.0.1:18451 root@192.168.1.124
+
+under `lorca-tunnel-3090.service` — **enabled**, active 22h at probe time. So
+`:18452` is a supervised SSH forwarding socket onto the **3090's** `:18451`, and
+dialling it card-side reaches a model at 131,072 context:
+
+    {"id": "qwen4-35b-a3b-darkfrost-3090", "status": {"value": "loaded"},
+     "max_model_len": 131072, "owned_by": "strata"}
+
+It is loopback-bound, exactly like `:18451` beside it, which is why Windows gets
+a refusal and the card gets an answer. The row's verdict was right and its
+**cause** was wrong: this is the same loopback-vs-firewall mismatch the table
+above names twice for other ports, and it was recorded here as an empty port.
+
+Decode rate over that tunnel, DELTA method, 4 interleaved pairs, 128 tokens
+(=136-token arm minus 8-token arm):
+
+| arm | walls (ms) | mean |
+|---|---|---|
+| 8 tokens | 713, 121, 123, 121 | 269.50 |
+| 136 tokens | 2335, 1413, 1667, 1519 | 1733.50 |
+
+**87.43 tok/s** — but the per-pair deltas are 1622/1292/1544/1398, a **330 ms
+spread that is 22.5% of the 1,464 ms effect**. The first pair is cold (713 ms on
+an 8-token arm against 121 ms for the three after it). Warm-only is 1411 ms →
+**90.69 tok/s**, spread 252 ms (17.9%). So the rate is between 87 and 91 tok/s
+and the honest statement carries that spread; this is a coarser measurement than
+the 86.45 tok/s above, whose drift was 2.7%. It is reported as a rate with a
+band, not as a figure.
+
+### 2. "A timeout is a route gap, only a refusal means nothing listening" names no signal
+
+That sentence is the rule the whole table's diagnoses rest on, and this document
+never says how the two are told apart. `curl -w '%{http_code}'` cannot do it: it
+prints **000 for both** a refusal and a timeout, which is why every unreachable
+row above reads `000`. The discriminator is curl's **exit code**.
+
+Measured from Windows on all seven targets:
+
+| target | http_code | curl rc | verdict |
+|---|---|---|---|
+| 5090 `:18451` | 000 | **7** | refused — nothing on that address |
+| 5090 `:18452` | 000 | **7** | refused — but bound on loopback (see above) |
+| 5090 `:18453` | 000 | **28** | timeout — filtered, not absent |
+| 3090 `:18451` | 000 | **28** | timeout — firewall omits the port |
+| 3090 `:8090` | 000 | **28** | timeout |
+| 3090 `:11434` | 200 | 0 | open, and cannot generate |
+| 5080 `:8080` | 000 | **7** | refused — lane down |
+
+rc 7 is "couldn't connect", rc 28 is "operation timed out". Without the exit code
+the table cannot distinguish four of these rows from each other, and the rule
+above is unreproducible by anyone re-running the probe the obvious way.
+
+### 2b. The tool never runs curl, so it has no rc to read -- and it folded four classes into one
+
+The table above is a SHELL probe. `comms-lane/lane_liveness.py` is the instrument the
+verdicts come from, and it does not shell out: it calls `urllib`, which raises instead
+of returning a code. Measured 2026-12-13 against four shapes, the exception type is the
+signal and it is unambiguous:
+
+    target                 exception                     what it means
+    127.0.0.1:18453        URLError(ConnectionRefusedError)  nothing on that address
+    127.0.0.1:8090         ConnectionResetError              connected, then hung up
+    192.168.1.124:18451    URLError(TimeoutError)            filtered, not absent
+    no-such-host.invalid   URLError(gaierror)                the name did not resolve
+
+Until this run one `except` caught all of them and rendered `type(exc).__name__`, so
+refused and timed out reached `classify` as the same string and both left it as
+UNREACHABLE with the same prose. `dial_failure()` now names the class, it is carried at
+the front of the reason, and the verdict distinguishes the four. Still true and
+deliberately unchanged: a lane that ANSWERED and failed (`HTTP 500: ...`) is REFUSED,
+never a dial class.

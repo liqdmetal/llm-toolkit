@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import socket
 import time
 import urllib.error
 import urllib.request
@@ -123,7 +124,45 @@ def _request(url, payload=None, timeout=MODELS_TIMEOUT, api_key=None):
         # existing startswith() reader and every log keeps its meaning.
         return exc.code, "HTTP %s: %s" % (exc.code, _error_cause(exc))
     except (urllib.error.URLError, OSError, ValueError) as exc:
-        return None, "%s: %s" % (type(exc).__name__, str(exc)[:120])
+        # The CLASS comes first: it is the only signal that tells a refusal from a
+        # timeout, and the exception type is where urllib puts it.
+        return None, "%s: %s: %s" % (dial_failure(exc), type(exc).__name__,
+                                     str(exc)[:100])
+
+
+#: The dial failures whose REMEDIES are opposite, named separately. curl's
+#: rc 7 and rc 28 make the same split on the command line, but this module never
+#: runs curl: it calls urllib, which raises instead. MEASURED 2026-12-13 from this
+#: box, urllib against four shapes --
+#:     127.0.0.1:18453      ConnectionRefusedError   nothing on that address
+#:     127.0.0.1:8090       ConnectionResetError   something there, hung up
+#:     192.168.1.124:18451   TimeoutError            filtered, not absent
+#:     no-such-host.invalid  gaierror                the name did not resolve
+#: -- so the verdict is carried by the EXCEPTION TYPE and never by a return code.
+DIAL_REFUSED = "connection refused"
+DIAL_TIMEOUT = "timed out"
+DIAL_RESET = "connection reset"
+DIAL_UNRESOLVED = "name did not resolve"
+
+
+def dial_failure(exc):
+    """Which dial failure this is, from what the socket actually raised.
+
+    A refusal says the address is empty and the fix is to start or re-point the
+    lane; a timeout says something may well be there and the fix is a route or a
+    firewall. Folding them into one word makes a filtered port look like a dead
+    lane, which is the diagnosis this whole report exists to avoid.
+    """
+    cause = getattr(exc, "reason", exc)
+    if isinstance(cause, ConnectionRefusedError):
+        return DIAL_REFUSED
+    if isinstance(cause, TimeoutError):
+        return DIAL_TIMEOUT
+    if isinstance(cause, ConnectionResetError):
+        return DIAL_RESET
+    if isinstance(cause, socket.gaierror):
+        return DIAL_UNRESOLVED
+    return "dial failed"
 
 
 def _api_root(base):
