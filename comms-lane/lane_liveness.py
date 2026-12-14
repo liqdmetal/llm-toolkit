@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import socket
 import time
 import urllib.error
@@ -461,6 +462,37 @@ def render(rows):
     return "\n".join(out)
 
 
+def _resolve_api_key(args):
+    """The bearer key from --api-key-file, then --api-key-env, else None.
+
+    A key-gated lane answers 401 to /v1/models and reads REFUSED, which is a
+    verdict about the credential and says nothing about whether the lane can
+    generate. Every function below main() already took ``api_key``; main() had
+    no way to supply one, so the 5090's serving lane -- 401 to every caller
+    without the key -- could only ever be measured as REFUSED from the CLI.
+    """
+    if getattr(args, "api_key_file", None):
+        try:
+            with open(args.api_key_file, encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if line and not line.startswith("#"):
+                        return line
+        except OSError as exc:
+            raise SystemExit("--api-key-file %s could not be read: %s"
+                             % (args.api_key_file, exc))
+        raise SystemExit("--api-key-file %s held no key line" % args.api_key_file)
+    if getattr(args, "api_key_env", None):
+        key = os.environ.get(args.api_key_env)
+        if not key:
+            raise SystemExit("--api-key-env %s is not set in this environment; "
+                             "saying nothing and probing anyway would report "
+                             "the lane REFUSED for want of a key nobody "
+                             "passed" % args.api_key_env)
+        return key
+    return None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--base", action="append", required=True,
@@ -472,14 +504,22 @@ def main(argv=None):
                     help="measure decode by the DELTA method (two generations per "
                          "lane); the rate is never derived from tokens/wall")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--api-key-env", default=None,
+                    help="name of the environment variable holding the bearer "
+                         "key; the key is read from the environment and never "
+                         "printed or written into a receipt")
+    ap.add_argument("--api-key-file", default=None,
+                    help="file whose first non-comment line is the key")
     args = ap.parse_args(argv)
 
     if not 1.0 <= args.gen_timeout <= 300.0:
         raise SystemExit("--gen-timeout must be 1..300 s; a liveness probe that "
                          "inherits a decode budget is a probe that hangs")
 
+    api_key = _resolve_api_key(args)
+
     rows = [probe(base, model=args.model, gen_timeout=args.gen_timeout,
-                  measure_decode_rate=args.decode_rate)
+                  measure_decode_rate=args.decode_rate, api_key=api_key)
             for base in args.base]
     if args.json:
         print(json.dumps({"lanes": rows,
