@@ -64,14 +64,15 @@ MODELS_TIMEOUT = 6.0
 #: completion for one advertised id is reachable capacity with a bad model id
 #: picked, and the fix is "ask another", not "restart the server".
 AVAILABLE = "AVAILABLE"
+MODEL_SUBSTITUTED = "MODEL_SUBSTITUTED"
 MODELS_ONLY = "MODELS_ONLY"
 MODEL_REFUSED = "MODEL_REFUSED"
 ANSWERLESS = "ANSWERLESS"
 REFUSED = "REFUSED"
 UNREACHABLE = "UNREACHABLE"
 
-STATES = (AVAILABLE, MODELS_ONLY, MODEL_REFUSED, ANSWERLESS, REFUSED,
-          UNREACHABLE)
+STATES = (AVAILABLE, MODEL_SUBSTITUTED, MODELS_ONLY, MODEL_REFUSED,
+          ANSWERLESS, REFUSED, UNREACHABLE)
 
 
 #: How much of an HTTP error body is carried into a verdict. A lane that fails
@@ -319,6 +320,17 @@ def classify(models_state, gen, decode=None):
             "reasoning are not an answer"
             % (gen.get("seconds") or 0.0, gen.get("finish_reason"),
                gen.get("completion_tokens")))
+    requested = gen.get("model")
+    served = gen.get("served_model")
+    if served and requested and served != requested:
+        return MODEL_SUBSTITUTED, (
+            "/v1/models lists %d model(s) and a generation completed in "
+            "%.3fs, but the reply names %r where %r was asked for -- the "
+            "endpoint served a model it was not asked to serve, so this "
+            "lane is not the capacity the request named. An absent model "
+            "field is NOT this state: nothing reported is unknown, and "
+            "unknown is not a substitution"
+            % (len(ids), gen.get("seconds") or 0.0, served, requested))
     if decode is not None and decode.get("tps") is not None:
         tail = ("; decode %.2f tok/s by delta (%d token(s) over %.3fs, not "
                 "tokens/wall)" % (decode["tps"], decode["tokens_delta"],
@@ -395,10 +407,18 @@ def render(rows):
         out.append("%-22s %-12s %s"
                    % (row["base"], row["state"], row["reason"]))
     available = sum(1 for r in rows if r["state"] == AVAILABLE)
+    substituted = [r for r in rows if r["state"] == MODEL_SUBSTITUTED]
+    for row in substituted:
+        out.append("%-22s MODEL_SUBSTITUTED -- see the line above" % row["base"])
     out.append("")
     out.append("%d of %d lane(s) AVAILABLE. A lane is AVAILABLE only if it "
                "listed a model AND completed a generation; /v1/models alone is "
                "MODELS_ONLY, which is not capacity." % (available, len(rows)))
+    if substituted:
+        out.append("%d lane(s) served a model they were not asked for; a "
+                   "substituted lane is NOT AVAILABLE and NOT dead -- the "
+                   "remedy is to ask for the id it actually holds."
+                   % len(substituted))
     return "\n".join(out)
 
 
