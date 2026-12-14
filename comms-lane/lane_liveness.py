@@ -327,13 +327,15 @@ def measure_decode(base, model, api_key=None, timeout=GEN_TIMEOUT,
     return out
 
 
-def classify(models_state, gen, decode=None):
+def classify(models_state, gen, decode=None, key_supplied=False):
     """The verdict, from two measurements that are kept separate until here."""
     ids, models_error = models_state
     if ids is None:
         # No model list. Distinguish a REFUSAL from silence, because their
         # remedies are opposite: fix the credential versus fix the route.
         if models_error and models_error.startswith("HTTP 401"):
+            if key_supplied:
+                return REFUSED, ("the endpoint answered 401 to a request that carried a bearer key -- the key was rejected; a different key is required")
             return REFUSED, "the endpoint answered 401; a key is required"
         if models_error and models_error.startswith("HTTP "):
             return REFUSED, "the endpoint answered %s" % models_error[5:]
@@ -426,7 +428,8 @@ def probe(base, model=None, api_key=None, gen_timeout=GEN_TIMEOUT,
     if measure_decode_rate and ids and chosen is not None:
         decode = globals()["measure_decode"](base, chosen, api_key=api_key,
                                              timeout=gen_timeout)
-    state, reason = classify((ids, models_error), gen, decode=decode)
+    state, reason = classify((ids, models_error), gen, decode=decode,
+                             key_supplied=bool(api_key))
     return {
         "base": base,
         "model": chosen,
