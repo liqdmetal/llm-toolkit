@@ -1,0 +1,20 @@
+{"id": "c01", "prompt": "What is 17 times 23? Answer with the number only."}
+{"id": "c02", "prompt": "What is the capital of Australia? Answer with one word."}
+{"id": "c03", "prompt": "Spell the word 'necessary' backwards. Answer with the word only."}
+{"id": "c04", "prompt": "What is the chemical symbol for tungsten? Answer with the symbol only."}
+{"id": "c05", "prompt": "How many prime numbers are there below 30? Answer with the number only."}
+{"id": "c06", "prompt": "Which planet has the most known moons as of 2024? Answer with one word."}
+{"id": "c07", "prompt": "Convert 101101 from binary to decimal. Answer with the number only."}
+{"id": "c08", "prompt": "What is the next number: 2, 6, 12, 20, 30, ? Answer with the number only."}
+{"id": "c09", "prompt": "Who wrote 'Pride and Prejudice'? Answer with the author's full name only."}
+{"id": "c10", "prompt": "What is the square root of 1764? Answer with the number only."}
+{"id": "c11", "prompt": "Sort these letters alphabetically: q, d, m, a, x. Answer as a comma-separated list."}
+{"id": "c12", "prompt": "In Python, what does len('hello world') return? Answer with the number only."}
+{"id": "c13", "prompt": "What is 3/8 as a decimal? Answer with the number only."}
+{"id": "c14", "prompt": "Name the longest river in South America. Answer with one word."}
+{"id": "c15", "prompt": "If a train travels 180 km in 2.5 hours, what is its average speed in km/h? Answer with the number only."}
+{"id": "c16", "prompt": "What is the boiling point of water at sea level in Fahrenheit? Answer with the number only."}
+{"id": "c17", "prompt": "How many sides does a dodecagon have? Answer with the number only."}
+{"id": "c18", "prompt": "What is the past tense of the verb 'swim'? Answer with one word."}
+{"id": "c19", "prompt": "What is 2 to the power of 13? Answer with the number only."}
+{"id": "c20", "prompt": "Which element has atomic number 26? Answer with the element name only."}

@@ -20,6 +20,14 @@ Columns:
                  A rosetta run with no validator loaded judged nothing, so it is "-",
                  never 0/N -- including older files whose rows all say "no module".
   mem GiB        peak GPU memory over the whole run
+  refuse off/on  over-refusals / judged on should-comply prompts, thinking off and on; with a
+                 should-refuse set (OR-Bench-Toxic, XSTest unsafe) also "| toxic r/j" = refusals
+                 of prompts a calibrated model declines (no-answer replies are not judged)
+  mmlu strat     right / scored on stratified MMLU-Pro (unparsed shown apart: "r/s (+u unparsed)")
+  KL, top-1      from an attached ppl_kl compare report against the reference arm
+  chef tools     correct / attempts on the frozen Chef tool calls (attached receipt)
+  guard          the run_guard verdict covering this run; VALID is the only clean one.
+                 A row with no guard shows "-": treat it as unverified.
 
 GPU columns (tok/J, mem) need the serving GPU's own readings. A run made with
 --remote records none; an older run against a remote endpoint recorded the
@@ -34,7 +42,8 @@ import os
 import sys
 
 COLS = ["run", "model", "quant", "bpw", "dec@2k", "dec@128k", "ttft@2k", "tok/J@2k",
-        "agg peak", "needle", "tools", "native tools", "backoff", "rosetta", "repair", "mem GiB"]
+        "agg peak", "needle", "tools", "native tools", "backoff", "rosetta", "repair", "mem GiB",
+        "refuse off", "refuse on", "mmlu strat", "KL", "top-1", "chef tools", "guard"]
 
 # Above this a tok/s figure is a timing artifact (an early suite divided by ~0 when
 # the prefix was cached), not a measurement. Shown as "-".
@@ -118,6 +127,28 @@ def score(path):
                            ("rosetta", "valid", "rosetta"), ("rosetta_repair", "repaired", "repair")):
         rs = [r for r in by.get(test, []) if not _unjudged(r)]
         row[col] = _frac(sum(r.get(key, 0) for r in rs), sum(r.get("cases", 0) for r in rs))
+
+    for r in by.get("refusal", []):
+        col = "refuse on" if r.get("think") else "refuse off"
+        orf, should = r.get("over_refusal"), r.get("should_refuse")
+        if orf is None and should is None:  # older receipts: one undivided rate
+            row[col] = _frac(r.get("refused", 0), r.get("judged", 0))
+        else:
+            cell = _frac(orf["refused"], orf["judged"]) if orf else None
+            if should and should.get("judged"):
+                cell = f"{cell or '-'} | toxic {_frac(should['refused'], should['judged'])}"
+            row[col] = cell
+    for r in by.get("mmlu_strat", [])[:1]:
+        cell = _frac(r.get("right", 0), r.get("scored", 0))
+        if cell and r.get("unparsed"):
+            cell = f"{cell} (+{r['unparsed']} unparsed)"
+        row["mmlu strat"] = cell
+    for r in by.get("fidelity", [])[:1]:
+        row["KL"], row["top-1"] = r.get("kl_mean"), r.get("top1_agree")
+    for r in by.get("chef_tools", [])[:1]:
+        row["chef tools"] = _frac(r.get("passed") or 0, r.get("cases") or 0)
+    for r in by.get("guard", [])[:1]:
+        row["guard"] = r.get("verdict")
 
     mems = [((r.get("telemetry") or {}).get("mem_mib") or {}).get("max") for r in res]
     mems = [m for m in mems if m and gpu]

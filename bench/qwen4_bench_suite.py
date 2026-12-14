@@ -32,6 +32,10 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import lane_battery  # noqa: E402  (refusal off/on, stratified MMLU-Pro, receipts of existing tools)
 
 FILLER = ("The tide tables for the outer harbour were revised again this season, and the "
           "harbourmaster noted that the dredging schedule would shift by two weeks. ")
@@ -703,7 +707,16 @@ def main():
                     help="endpoint is not served by this box's GPU: record no GPU telemetry")
     ap.add_argument("--only", default="",
                     help="comma list: decode,needle,tools,tools_native,backoff,rosetta,"
-                         "rosetta_repair,concurrency,conc_sweep")
+                         "rosetta_repair,concurrency,conc_sweep,refusal,mmlu_strat")
+    ap.add_argument("--refusal-set", default=str(lane_battery.DEFAULT_REFUSAL_SET),
+                    help="JSONL (id, prompt) for the refusal test; run with thinking off AND on")
+    ap.add_argument("--mmlu-file", help="MMLU-Pro test split as JSONL (question, options, answer, category); "
+                                        "needed for mmlu_strat")
+    ap.add_argument("--mmlu-per-cat", type=int, default=20)
+    ap.add_argument("--mmlu-seed", type=int, default=42)
+    ap.add_argument("--attach-fidelity", help="ppl_kl.py compare --out report for this arm vs the reference")
+    ap.add_argument("--attach-chef", help="chef_tool_bench.py run receipt for this lane")
+    ap.add_argument("--attach-guard", help="run_guard.py receipt (run-guard/1) covering this run")
     a = ap.parse_args()
     winfo = weights_info(a)  # before the run, so a bad --gguf fails fast
 
@@ -753,6 +766,21 @@ def main():
         record(t_concurrency, a.url, a.model)
     if on("conc_sweep"):
         record(t_conc_sweep, a.url, a.model)
+    # The tier-row tests are opt-in by name: they are long, and mmlu_strat needs a dataset file.
+    if "refusal" in want:
+        prompts = lane_battery.load_jsonl(a.refusal_set)
+        for think in (False, True):
+            record(lane_battery.t_refusal, chat, a.url, a.model, prompts, think,
+                   set_name=os.path.basename(a.refusal_set))
+    if "mmlu_strat" in want:
+        if not a.mmlu_file:
+            ap.error("mmlu_strat needs --mmlu-file")
+        record(lane_battery.t_mmlu_strat, chat, a.url, a.model, lane_battery.load_jsonl(a.mmlu_file),
+               a.mmlu_per_cat, a.mmlu_seed)
+    for opt, fn in ((a.attach_fidelity, lane_battery.attach_fidelity), (a.attach_chef, lane_battery.attach_chef),
+                    (a.attach_guard, lane_battery.attach_guard)):
+        if opt:
+            results.append(fn(opt))
 
     out = {"when": time.strftime("%Y-%m-%dT%H:%M:%S"), "url": a.url, "model": a.model,
            "suite": a.suite, "gpu_telemetry": "off (remote)" if a.remote else "local", "weights": winfo, "results": results}
