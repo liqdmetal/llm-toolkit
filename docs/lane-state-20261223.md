@@ -290,3 +290,41 @@ UNREACHABLE with the same prose. `dial_failure()` now names the class, it is car
 the front of the reason, and the verdict distinguishes the four. Still true and
 deliberately unchanged: a lane that ANSWERED and failed (`HTTP 500: ...`) is REFUSED,
 never a dial class.
+
+## CORRECTION, 2026-12-14: the served model moved, and `:18452` now wants a key
+
+Both claims below are stated in the tables above and both are now false. Measured
+from Windows, three samples each, same run.
+
+| claim above | measured now (3/3 samples) |
+|---|---|
+| 3090 `:18451` serves `qwen4-35b-a3b-darkfrost-3090` at 131,072 ctx (lines 139, 225-228) | serves **`qwen4-35b-a3b-gsq-iq3xxs-3090-spec4`** at **262,144** ctx |
+| `:18452` **refuses** / "nothing bound" (lines 13, 83) | answers **HTTP 401** `{"error":{"type":"authentication_error","message":"missing or wrong API key"}}` |
+
+The first is the drift this lane already has a rule for: a lane that serves a
+different model is not the capacity the request named. `gsq-iq3xxs-3090-spec4` is
+a different quantization AND a different context (262,144 against 131,072), so
+any figure or capacity claim attached to `darkfrost-3090` no longer describes
+what answers on that port. The id must be read from `/v1/models` per run, never
+carried forward from a doc.
+
+The second is the same class as the `:18452` correction at line 204 -- that one
+established the port is a supervised SSH forwarding socket, not empty. What it
+did not say, because it was not true then, is that the socket now fronts a server
+that enforces an API key: `http=000 rc=7` in an earlier run meant the forward was
+down; `http=401` means the forward is UP and the request was refused for want of
+a credential. Those are opposite diagnoses and a table that records only
+"refused" cannot tell them apart.
+
+### Throughput: NOT CLAIMED
+
+The delta method was attempted and **returned a negative rate**, so no figure is
+recorded here. Six samples, `max_tokens` 64 and 256, 3 each, temperature 0:
+`mt=64` wall mean 28.284 s (individual samples 15.873 / 49.033 / 19.946), `mt=256`
+wall mean 19.051 s (1.372 / 22.696 / 33.086). The 256-token arm completed FASTER
+than the 64-token arm, giving -20.80 tok/s.
+
+That is not a decode rate; it is the lane's queue dominating wall time. The same
+endpoint returned `LANE OK` in 18 completion tokens earlier in the run. An effect
+the same size as the drift is not a measurement, and here the drift is larger
+than the effect, so the honest report is no number until the lane is idle.
