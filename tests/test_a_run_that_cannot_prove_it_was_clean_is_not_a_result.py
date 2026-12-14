@@ -9,6 +9,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bench"))
 import run_guard as rg
 
@@ -65,6 +67,37 @@ def test_clean_run_is_valid():
     g = run(FakeLane(), FakeProbes())
     assert g["verdict"] == "VALID" and g["void_reasons"] == [] and g["not_measured"] == []
     assert g["command_exit"] == 0 and g["mem_available_min_mib"] == 8000.0
+
+
+@pytest.mark.parametrize("blank", ["", " \t\n", "<think>only reasoning</think>"])
+@pytest.mark.parametrize("all_blank", [False, True])
+def test_stable_blank_canary_is_unverified(blank, all_blank):
+    lane = FakeLane()
+
+    def ask(prompt):
+        reply = lane(prompt)
+        if all_blank or prompt == "q2":
+            reply["text"] = blank
+        return reply
+
+    g = run(ask, FakeProbes())
+    assert g["verdict"] == "UNVERIFIED"
+    assert g["not_measured"] == ["canary_incomplete"] and g["void_reasons"] == []
+
+
+@pytest.mark.parametrize("blank_before", [False, True])
+def test_one_sided_blank_canary_still_voids(blank_before):
+    lane = FakeLane()
+
+    def ask(prompt):
+        reply = lane(prompt)
+        if prompt == "q2" and (lane.n <= len(CANARY)) == blank_before:
+            reply["text"] = "<think>only reasoning</think>"
+        return reply
+
+    g = run(ask, FakeProbes())
+    assert g["verdict"] == "VOID" and g["void_reasons"] == ["canary_changed:c2"]
+    assert g["not_measured"] == ["canary_incomplete"]
 
 
 def test_changed_canary_answer_voids():

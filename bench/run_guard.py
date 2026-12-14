@@ -228,7 +228,9 @@ def verdict(g: dict, model: str, engine_name: str | None, max_decode_rise: float
     void, unknown = [], []
 
     a, b = g["canary_before"], g["canary_after"]
-    if a["errors"] or b["errors"] or not a["answers"]:
+    # A nonempty map can still contain no visible answer after reasoning is stripped.
+    # Retain blank entries so a change to or from a visible reply still voids the run.
+    if any(c["errors"] or not c["answers"] or not all(c["answers"].values()) for c in (a, b)):
         unknown.append("canary_incomplete")
     changed = sorted(k for k in a["answers"] if k in b["answers"] and a["answers"][k] != b["answers"][k])
     missing = sorted(set(a["answers"]) ^ set(b["answers"]))
