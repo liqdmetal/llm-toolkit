@@ -1,26 +1,40 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { digestAuthorization } from './digest.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const MONTH = 30 * 24 * 60 * 60;
 
 // Wallet RPC must remain on a private loopback interface or a secured local tunnel.
-export function walletRpc(endpoint, fetchImpl = fetch) {
+export function walletRpc(endpoint, fetchImpl = fetch, { username = '', password = '' } = {}) {
   const url = new URL(endpoint);
   if (url.protocol !== 'http:' || !['127.0.0.1', '[::1]'].includes(url.hostname) ||
       url.pathname !== '/json_rpc' || url.username || url.password || url.search || url.hash)
     throw new Error('Wallet RPC must be a private loopback /json_rpc endpoint');
+  if (Boolean(username) !== Boolean(password)) throw new Error('Both wallet RPC credentials are required');
   return async (method, params) => {
     if (!['get_address', 'create_address', 'get_transfers'].includes(method)) throw new Error('Unsupported wallet method');
-    const res = await fetchImpl(url, {
+    const options = {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 'membership', method, params }),
       signal: AbortSignal.timeout(30000), redirect: 'error'
-    });
+    };
+    let res = await fetchImpl(url, options);
+    if (res.status === 401 && username) {
+      const authorization = digestAuthorization(res.headers.get('www-authenticate'), url, username, password);
+      await res.body?.cancel();
+      res = await fetchImpl(url, { ...options, headers: { ...options.headers, authorization } });
+    }
     if (!res.ok) throw new Error('Wallet RPC failed');
     const data = await res.json();
     if (data.error || !data.result) throw new Error('Wallet RPC returned an error');
     return data.result;
   };
+}
+
+export function configuredWalletRpc(env = process.env) {
+  return walletRpc(env.XMR_WALLET_RPC, fetch, {
+    username: env.XMR_RPC_USERNAME || '', password: env.XMR_RPC_PASSWORD || ''
+  });
 }
 
 async function walletHash(rpc, account) {
