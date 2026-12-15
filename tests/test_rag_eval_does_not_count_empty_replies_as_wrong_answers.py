@@ -135,19 +135,49 @@ class TestRagEvalCountsEmptyReplies(unittest.TestCase):
         self.assertEqual(s["answer_accuracy_answered"], 0.0)
 
     def test_the_committed_result_files_show_the_collapse_in_the_wild(self):
-        """Measured on the five result files already on disk."""
-        f = REPO / "bench" / "rag-work" / "result-dense-k4-n100.json"
-        if not f.exists():
-            self.skipTest("bench/rag-work result files not present in this checkout")
-        d = json.loads(f.read_text(encoding="utf-8"))
-        rows = d["rows"]
-        empty = sum(1 for r in rows if not (r.get("reply") or "").strip())
-        right = sum(1 for r in rows if r["correct"])
-        self.assertEqual(len(rows), 100)
-        self.assertEqual(empty, 35)
-        self.assertEqual(right, 59)
-        self.assertEqual(d["summary"]["answer_accuracy"], 0.59)
-        self.assertAlmostEqual(right / (len(rows) - empty), 0.9076923, places=4)
+        """Measured on the five result files, which are TRACKED in this tree.
+
+        These five files are the evidence the docstring above cites, so they
+        must be in git: an arm that skipped when they were absent measured
+        nothing on a clean checkout, which is the defect it was written to
+        catch.
+        """
+        expected = {
+            "result-dense-k4-n100.json": (100, 35, 59, 0.59),
+            "result-dense-k8-n100.json": (100, 27, 69, 0.69),
+            "result-hybrid-k4-n100.json": (100, 18, 81, 0.81),
+            "result-hybrid-k8-n100.json": (100, 14, 85, 0.85),
+            "result-fullctx-k4-n20.json": (20, 2, 17, 0.85),
+        }
+        tracked = subprocess.run(
+            ["git", "ls-files", "bench/rag-work"], cwd=str(REPO),
+            capture_output=True, text=True, check=True,
+        ).stdout.split()
+        for name, (n, empty_n, right_n, acc) in expected.items():
+            path = "bench/rag-work/" + name
+            self.assertIn(path, tracked, path + " is not tracked in git")
+            d = json.loads((REPO / path).read_text(encoding="utf-8"))
+            rows = d["rows"]
+            empty = sum(1 for r in rows
+                        if not (r.get("reply") or "").strip())
+            right = sum(1 for r in rows if r["correct"])
+            self.assertEqual(len(rows), n, name)
+            self.assertEqual(empty, empty_n, name)
+            self.assertEqual(right, right_n, name)
+            self.assertEqual(d["summary"]["answer_accuracy"], acc, name)
+            # the summary written BEFORE this fix carried no split, so the
+            # answered rate has to come from the rows, not from the summary
+            self.assertNotIn("answer_accuracy_answered", d["summary"], name)
+            # the pre-fix rows carry no `state`, so summarize() cannot read
+            # them; classify the replies directly and compare the two rates
+            answered = [r for r in rows
+                        if R.outcome(r.get("reply") or "") == "answered"]
+            self.assertEqual(len(answered), n - empty, name)
+            right_answered = sum(1 for r in answered if r["correct"])
+            self.assertAlmostEqual(right / (n - empty),
+                                   right_answered / len(answered),
+                                   places=6, msg=name)
+            self.assertGreater(right_answered / len(answered), acc, name)
 
     def test_control_by_value_the_pre_fix_blob_collapses_the_two_states(self):
         """BY VALUE on `0f0aea76`: the old summary has no field for the split."""

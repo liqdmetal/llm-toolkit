@@ -1,0 +1,6 @@
+{
+ "embed_model": "nomic-embed-text",
+ "dim": 768,
+ "chunks": 318,
+ "items": 100
+}
