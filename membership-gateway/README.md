@@ -23,7 +23,7 @@ After a genuine paid membership event, verify the subscription in the creator da
 
 ## Monero
 
-Configure `XMR_WALLET_RPC` to a loopback wallet RPC or a secured local tunnel, `XMR_ACCOUNT` to the dedicated account and `XMR_PRICE_ATOMIC` to the approved membership price in atomic units. One XMR is 1,000,000,000,000 atomic units. The wallet must be synchronized and backed up. The current client supports an unauthenticated loopback RPC only. Never expose wallet RPC to the internet. Protect the local machine and tunnel, and use a dedicated wallet.
+Configure `XMR_WALLET_RPC` to a loopback wallet RPC or a secured local tunnel, `XMR_ACCOUNT` to the dedicated account and `XMR_PRICE_ATOMIC` to the approved membership price in atomic units. One XMR is 1,000,000,000,000 atomic units. Set `XMR_RPC_USERNAME` and `XMR_RPC_PASSWORD` through a secret manager if the wallet uses Digest authentication. The wallet must be synchronized and backed up. Never expose wallet RPC to the internet. Protect the local machine and tunnel, and use a dedicated wallet.
 
 Run `node --env-file=.env xmr-admin.mjs create` to create an invoice. This creates a wallet subaddress and prints the invoice ID, amount and address. Share only the payment details with the buyer and record the invoice ID securely. After payment, run `node --env-file=.env xmr-admin.mjs check <id>`, then `node --env-file=.env xmr-admin.mjs issue <id>` to verify again and issue the key. No outgoing transaction is supported by this code.
 
