@@ -154,6 +154,40 @@ def bm25_scores(query, chunks, k1=1.5, b=0.75):
     return scores
 
 
+def outcome(txt):
+    """Which of three states one generation reply is in.
+
+    "A tool reporting 0 is a broken tool, not empty data." A reply that came
+    back empty because the lane spent its whole max_tokens on reasoning is a
+    prompt-budget event, not a wrong answer; scoring it `correct: false` makes
+    `answer_accuracy` a rate whose denominator was never measured. An <error>
+    string is a third state and is not an empty reply either.
+    """
+    if txt.startswith("<error "):
+        return "error"
+    if not txt.strip():
+        return "empty"
+    return "answered"
+
+
+def summarize(rows, arm, k):
+    """The published reading: every rate states the population it divides by."""
+    n = len(rows)
+    answered = sum(1 for r in rows if r["state"] == "answered")
+    empty = sum(1 for r in rows if r["state"] == "empty")
+    errors = sum(1 for r in rows if r["state"] == "error")
+    right = sum(1 for r in rows if r["correct"])
+    return {"arm": arm, "k": k, "items": n,
+            "hit_at_k": round(sum(r["hit"] for r in rows) / n, 4) if n else 0,
+            "answer_accuracy": round(right / n, 4) if n else 0,
+            "answer_accuracy_answered": round(right / answered, 4) if answered else None,
+            "answered": answered, "empty_reply": empty, "errors": errors,
+            "unanswered": empty + errors,
+            "mean_wall_s": round(sum(r["wall_s"] for r in rows) / n, 2) if n else 0,
+            "mean_ret_s": round(sum(r["ret_s"] for r in rows) / n, 3) if n else 0,
+            "mean_prompt_tokens": int(sum(r["prompt_tokens"] or 0 for r in rows) / n) if n else 0}
+
+
 def run(args):
     work = Path(args.work)
     chunks = [json.loads(l) for l in open(work / "chunks.jsonl", encoding="utf-8")]
@@ -198,18 +232,13 @@ def run(args):
         norm = lambda s: re.sub(r"[^0-9a-z.]", "", s.lower())
         correct = norm(it["gold"]) in norm(txt)
         rows.append({"qid": it["qid"], "arm": args.arm, "k": args.k, "hit": hit, "correct": correct,
+                     "state": outcome(txt),
                      "gold": it["gold"], "reply": txt[:80], "ret_s": round(ret_s, 3),
                      "wall_s": round(wall, 2), "prompt_tokens": ptok})
         print(f"[{it['qid']:3d}] hit={int(hit)} ok={int(correct)} {wall:6.2f}s ptok={ptok} "
               f"gold={it['gold']:<18} reply={txt[:40]!r}", flush=True)
 
-    n = len(rows)
-    summ = {"arm": args.arm, "k": args.k, "items": n,
-            "hit_at_k": round(sum(r["hit"] for r in rows) / n, 4) if n else 0,
-            "answer_accuracy": round(sum(r["correct"] for r in rows) / n, 4) if n else 0,
-            "mean_wall_s": round(sum(r["wall_s"] for r in rows) / n, 2) if n else 0,
-            "mean_ret_s": round(sum(r["ret_s"] for r in rows) / n, 3) if n else 0,
-            "mean_prompt_tokens": int(sum(r["prompt_tokens"] or 0 for r in rows) / n) if n else 0}
+    summ = summarize(rows, args.arm, args.k)
     out = work / f"result-{args.arm}-k{args.k}-n{n}.json"
     out.write_text(json.dumps({"summary": summ, "rows": rows}, indent=1))
     print("SUMMARY", json.dumps(summ))
