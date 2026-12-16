@@ -328,3 +328,28 @@ That is not a decode rate; it is the lane's queue dominating wall time. The same
 endpoint returned `LANE OK` in 18 completion tokens earlier in the run. An effect
 the same size as the drift is not a measurement, and here the drift is larger
 than the effect, so the honest report is no number until the lane is idle.
+
+## CORRECTION, 2026-12-16: the 3090 lane is down after a reboot, and its unit is disabled
+
+Measured 2026-12-16 02:45-02:50 UTC from the workstation, then on both cards over ssh.
+
+| claim above | measured now |
+|---|---|
+| 3090 `:18451` serves `qwen4-35b-a3b-gsq-iq3xxs-3090-spec4` at 262,144 ctx | **nothing bound**: card-local curl http=000 on 18451 and 18453 |
+| the 3090 lane is a running lane | `strata-qwen4-3090.service` **inactive (dead) and disabled** (preset: disabled); uptime 2 h 11 m, so the reboot did not bring it back |
+| the card is loaded | **0 % util, 26 of 24,576 MiB** - the card is idle |
+
+What answers on the 3090: `0.0.0.0:8090` is llama-server on an ollama-held
+`defiant-vision.gguf` (pid 2061) and `0.0.0.0:8091` is `stt-server.py` (pid
+2060) - two non-lane tenants. `:11434` returns http=000. The 18451 lane is gone,
+not slow.
+
+Why this is a lane-shape defect and not a card failure: the unit's own
+`Restart=always` only acts while the unit is active; `disabled` (preset:
+disabled) means the reboot left it down and nothing on the box brings it up.
+The remedy is one call on the 3090 - `systemctl enable --now
+strata-qwen4-3090.service` - staged for the owner, not run this turn.
+
+The 5090 side, same run: `:18451` answers 200 serving `qwen4-35b-a3b-stock-cvec-4kxl`,
+state idle; `strata-qwen4-1m.service` active; `:18452`, `:18453`, `:8090`,
+`:11434`, `:8081` all http=000; `basalt-lane` and `llama-5090` inactive.
