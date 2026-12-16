@@ -353,3 +353,36 @@ strata-qwen4-3090.service` - staged for the owner, not run this turn.
 The 5090 side, same run: `:18451` answers 200 serving `qwen4-35b-a3b-stock-cvec-4kxl`,
 state idle; `strata-qwen4-1m.service` active; `:18452`, `:18453`, `:8090`,
 `:11434`, `:8081` all http=000; `basalt-lane` and `llama-5090` inactive.
+
+
+## CORRECTION, 2026-12-16 06:30 UTC: the 3090 unit is enabled now, and it crash-loops
+
+Measured 2026-12-16 06:26-06:36 UTC (the 3090's own clock reads 00:26-00:36 CST) over ssh.
+
+The remedy above was taken: `systemctl enable --now strata-qwen4-3090.service` ran on the 3090.
+The unit is `enabled` now - and it does not serve. `is-active` reads `activating (auto-restart)`,
+NRestarts 249, ExecMainStatus 203 (EXEC), and the journal repeats every 15 s:
+
+    strata-qwen4-3090.service: Failed at step EXEC spawning /home/a3090/packvenv/bin/python: Permission denied
+
+First 203 at 2026-12-15T23:28:18-06:00 (the 3090's CST clock). The card reads 0 % util,
+26 MiB - the lane never loaded.
+
+Cause, read by value: SELinux is Enforcing and the denial is on the EXEC symlink, not on the file:
+
+    avc: denied { read } for comm="(python)" name="python"
+      scontext=system_u:system_r:init_t:s0
+      tcontext=unconfined_u:object_r:user_home_t:s0 tclass=lnk_file permissive=0
+
+`/home/a3090/packvenv/bin/python -> python3` is a link labeled `user_home_t` under `/home/a3090`,
+and systemd's init_t may not read a user_home_t lnk_file. As a3090 the same path runs fine
+(`packvenv/bin/python -V` prints Python 3.12.15), so this is a label defect on the unit's
+ExecStart path - not a broken venv and not a card problem.
+
+Remedy, recommended and NOT run here: relabel the venv's interpreter symlinks to bin_t
+(`chcon -h -t bin_t /home/a3090/packvenv/bin/python /home/a3090/packvenv/bin/python3
+/home/a3090/packvenv/bin/python3.12`), then `systemctl restart strata-qwen4-3090.service`.
+
+Nothing is bound to 18451 or 18453 on the 3090 (card-side curl http=000). 5090 side of the same
+probe: `:18452` health 200 serving `qwen4-35b-a3b-stock-cvec-4kxl`, `:18461` serves
+`vex-35b-5080`, and `:18453`, `:8090`, `:11434` refuse from Windows.
