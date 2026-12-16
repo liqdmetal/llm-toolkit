@@ -41,8 +41,9 @@ lane: no supervisor, and WSL tears the distro (and vLLM with it) down when the l
 - `comms-lane/` — older serving probes from the Ollama era: batch invariance, a
   garble canary, prefix-cache placement, KV-dtype preflight. The measurements are
   still useful; the lane rosters in those files are historical.
-- `llm_client.py` — the original client: local first, then free Nous Portal and
-  OpenRouter fallbacks. See `docs/auth-wiring.md`.
+- The original free-portal client, `llm_client.py`, is NOT in this tree: the
+  prune removed it, and `docs/auth-wiring.md` now describes a module no checkout
+  carries. Nothing here imports it.
 
 ## Docs
 
@@ -64,17 +65,10 @@ client config, not in a repo.
 
 ## The client
 
-```bash
-python3 llm_client.py        # status report
-```
-
-```python
-import llm_client
-llm_client.chat(messages=[{"role": "user", "content": "Say OK"}], prefer_local=True)
-```
-
-It reads credentials at runtime from the Hermes store or environment; nothing is
-committed. `docs/auth-wiring.md` lists the sources.
+`llm_client.py` is not in this tree. The prune that made this repo models-and-GPUs
+removed it, so the commands this section used to show cannot run from a checkout.
+Its last blob is `0565765` in git history; `docs/auth-wiring.md` documents the
+credential wiring it used and no longer describes anything shipped here.
 
 ## License
 
