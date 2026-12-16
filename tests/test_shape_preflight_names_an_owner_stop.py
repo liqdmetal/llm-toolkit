@@ -1,6 +1,6 @@
 """PREFLIGHT CALLED AN OWNER'S STOP A CRASH.
 
-THE DEFECT, MEASURED 2026-12-20 on DESKTOP-V52NF2O
+THE DEFECT, MEASURED 2026-12-05 on DESKTOP-V52NF2O
 -------------------------------------------------
 `shape.py` carries `SHAPE_NOT_LANES`, a table of hosts deliberately out of
 service, and of `http://127.0.0.1:8000` it says:

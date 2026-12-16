@@ -1,4 +1,4 @@
-# Lane state, measured 2026-12-23
+# Lane state, measured 2026-12-12
 
 Six dial targets probed from the Windows workstation, then the 5090 over ssh. Two
 findings: the 5090 is **not** serving the lane the docs name, and the lane it *is*

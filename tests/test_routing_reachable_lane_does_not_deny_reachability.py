@@ -1,12 +1,12 @@
 """A lane this box dials successfully was documented as unreachable from it.
 
-THE MEASURED DEFECT, 2026-12-21
+THE MEASURED DEFECT, 2026-12-05
 -------------------------------
 ROUTING.md's availability row for `3090-defiant 127.0.0.1:8090` opened:
 
     **UP ON THE CARD, UNREACHABLE FROM THIS BOX**
 
-date-stamped 2026-12-01, when the dial really did fail. On 2026-12-21 the same
+date-stamped 2026-12-01, when the dial really did fail. On 2026-12-05 the same
 surface was measured twice in one run and both agreed against that sentence:
 
     $ netstat -ano | grep :8090

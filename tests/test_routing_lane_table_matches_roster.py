@@ -111,7 +111,7 @@ def _rows(text):
 def _addresses_in_rows(text):
     """Lane ADDRESSES (host:port) named by the LABEL cell of an availability row.
 
-    Keyed on the address, not the port. MEASURED 2026-12-20 on this tree: six
+    Keyed on the address, not the port. MEASURED 2026-12-05 on this tree: six
     roster lanes live on FIVE ports because `203.0.113.10:11434` and
     `203.0.113.11:11434` share `11434`. Reducing a lane to its port therefore
     makes two different machines one subject, and the guard cannot tell whether

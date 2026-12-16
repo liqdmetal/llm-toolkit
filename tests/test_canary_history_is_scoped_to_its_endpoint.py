@@ -1,6 +1,6 @@
 """The canary's history was a sum over every machine it had ever probed.
 
-THE DEFECT (measured 2026-12-19, llm-toolkit 7c4400f, blob 8fca85fe)
+THE DEFECT (measured 2026-12-03, llm-toolkit 7c4400f, blob 8fca85fe)
 -------------------------------------------------------------------
 `--jsonl PATH` appends a run-level row per run, and `history_summary()` sums the
 prior rows to answer "has this endpoint ever produced a garble". Nothing in that

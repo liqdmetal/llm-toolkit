@@ -1,6 +1,6 @@
 """A HEADLINE THAT COUNTS NEVER-DIALLED LANES AS DEAD READS AS A HALF-DEAD FLEET.
 
-THE DEFECT, MEASURED 2026-12-20 ON DESKTOP-V52NF2O
+THE DEFECT, MEASURED 2026-12-05 ON DESKTOP-V52NF2O
 --------------------------------------------------
 `fleet_probe.main()` built its first number from every roster row::
 

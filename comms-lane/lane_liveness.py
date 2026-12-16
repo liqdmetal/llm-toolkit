@@ -169,7 +169,7 @@ def dial_failure(exc):
 def _api_root(base):
     """The base with any trailing ``/v1`` removed, so one join cannot double it.
 
-    MEASURED 2026-12-23 on DESKTOP-V52NF2O: `--base http://192.168.1.124:11434/v1`
+    MEASURED 2026-12-12 on DESKTOP-V52NF2O: `--base http://192.168.1.124:11434/v1`
     -- the spelling the CLI's own help invites, since every lane documents its
     endpoint as `<addr>/v1` -- produced `GET /v1/v1/models`, ollama answered
     **404**, and the verdict was

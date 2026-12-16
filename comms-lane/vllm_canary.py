@@ -500,7 +500,7 @@ def history_summary(path: str, endpoint: str | None = None,
                                       summary row; prior counts NOT RECOVERABLE
       * path unreadable        -> prior counts NOT MADE (never reported as 0)
 
-    A FOURTH FACT, ADDED 2026-12-19, is which ENDPOINT those prior runs were
+    A FOURTH FACT, ADDED 2026-12-03, is which ENDPOINT those prior runs were
     against. The file is an append-only log of every run this tool has ever
     made, and nothing recorded or checked the endpoint, so the totals were a
     sum over whichever machines happened to have been probed into that path

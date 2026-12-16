@@ -1,6 +1,6 @@
 """This box's OWN ollama was reported as if it were an unreachable stranger.
 
-THE MEASURED DEFECT, 2026-12-20 at blob 708e4456 on DESKTOP-V52NF2O
+THE MEASURED DEFECT, 2026-12-05 at blob 708e4456 on DESKTOP-V52NF2O
 -------------------------------------------------------------------
 `shape.SHAPE_LADDER` rung 2 is `("http://127.0.0.1:11434", "qwen2.5:0.5b")`.
 `_pair_verdict` looked for a roster row and, finding none, returned:
