@@ -1,5 +1,10 @@
 # Auth wiring — how llm_client.py gets its credentials
 
+> **`llm_client.py` is NOT in this tree.** The 2026-12-09 prune removed it
+> and no checkout of this repo carries it. This file is kept as the record of
+> how that client was wired; nothing here can run it. `README.md` § Tools says
+> the same. Recover the module from history if it is ever needed again.
+
 This file documents **how** credentials are wired. It does **not** contain
 live credentials. The actual credentials live in the Hermes credential store
 and are never committed to this repo.
@@ -86,7 +91,7 @@ sharing. When in doubt, omit it.
 - **Nous Portal**: the OAuth token is refreshed automatically by Hermes. If you
   need to force a refresh, restart Hermes — it re-authorizes on startup.
 
-## Testing the wiring
+## Testing the wiring (historical — the module is not in this tree)
 
 ```bash
 python3 llm_client.py
