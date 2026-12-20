@@ -14,6 +14,8 @@ lie:
   in the summary name the population they belong to
 - tok/s and draft acceptance come from engine counters when present and are labelled
   with their source, with wall time only as a labelled fallback
+- each row records the response's own model field; the receipt keeps model as the
+  requested id and states served_models plus the repo's three-state attribution
 - a transport failure aborts the run and marks the receipt incomplete
 
 Run: python -m pytest tests/test_structured_output_ab.py -q
@@ -62,11 +64,11 @@ def is_probe(body):
     return json_schema.get("name") == "enforcement_probe"
 
 
-def probe_ok():
-    return captured_body(chat_body(json.dumps(PROBE_VALID)))
+def probe_ok(model=None):
+    return captured_body(chat_body(json.dumps(PROBE_VALID), model=model))
 
 
-def chat_body(content, *, timings=None, usage=None, metrics=None, finish="stop"):
+def chat_body(content, *, timings=None, usage=None, metrics=None, finish="stop", model=None):
     document = {
         "choices": [{"message": {"role": "assistant", "content": content}, "finish_reason": finish}],
         "usage": usage if usage is not None else {"prompt_tokens": 300, "completion_tokens": 120},
@@ -75,6 +77,8 @@ def chat_body(content, *, timings=None, usage=None, metrics=None, finish="stop")
         document["timings"] = timings
     if metrics is not None:
         document["metrics"] = metrics
+    if model is not None:
+        document["model"] = model
     return json.dumps(document)
 
 
@@ -273,6 +277,49 @@ def test_free_and_constrained_arms_send_the_same_messages():
         assert response_format["json_schema"]["schema"] == mod.SCHEMA
 
 
+def test_attribution_matches_repo_three_state_standard():
+    mod = load()
+    path = os.path.join(ROOT, "bench", "hard", "attribution.py")
+    spec = importlib.util.spec_from_file_location("repo_attribution_standard", path)
+    standard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(standard)
+    for requested, served in [("m", {"m"}), ("asked", {"served"}), ("m", set()),
+                              ("m", None), ("m", {"m", "other"})]:
+        assert mod.attribution_of(requested, served) == standard.attribution_of(requested, served)
+
+
+def test_interpret_response_records_served_model_and_errors_record_none():
+    mod = load()
+    row = mod.interpret_response(captured_body(chat_body(json.dumps(VALID), model="served-1")))
+    assert row["served_model"] == "served-1"
+    row = mod.interpret_response(captured_body(chat_body(json.dumps(VALID))))
+    assert row["served_model"] is None
+    failed = mod.interpret_response({"http_status": 500, "body": "boom", "elapsed_s": 0.1,
+                                     "error": "http_500"})
+    assert failed["served_model"] is None
+
+
+def test_suite_receipt_states_served_models_and_attribution():
+    mod = load()
+
+    def post(url, body, timeout):
+        if is_probe(body):
+            return probe_ok(model="served-elsewhere")
+        return captured_body(chat_body(json.dumps(VALID), model="served-elsewhere", timings={
+            "predicted_per_second": 700.0, "predicted_n": 120, "draft_n": 60, "draft_n_accepted": 59,
+        }))
+
+    receipt = mod.run_suite("http://127.0.0.1:18451/v1", "m1", http_post=post,
+                            cases=[mod.CASES[0]], repeats=1)
+    assert receipt["model"] == "m1"
+    assert receipt["served_models"] == ["served-elsewhere"]
+    assert receipt["attribution"]["requested_model"] == "m1"
+    assert receipt["attribution"]["verdict"] == "substituted"
+    assert "served-elsewhere" in receipt["attribution"]["note"]
+    assert receipt["enforcement"]["row"]["served_model"] == "served-elsewhere"
+    assert all(row["served_model"] == "served-elsewhere" for row in receipt["rows"])
+
+
 def test_engine_timings_drive_tok_s_and_draft_acceptance():
     mod = load()
     body = chat_body(json.dumps(VALID), timings={
@@ -354,6 +401,8 @@ def test_failed_request_is_not_a_zero_token_valid_answer():
     assert all(row["error_detail"] == "bad schema" for row in constrained_rows)
     free_rows = [row for row in receipt["rows"] if row["arm"] == "free"]
     assert all(row["error_detail"] is None for row in free_rows)
+    assert receipt["served_models"] == []
+    assert receipt["attribution"]["verdict"] == "not_reported"
 
 
 def test_transport_failure_aborts_and_marks_receipt_incomplete():

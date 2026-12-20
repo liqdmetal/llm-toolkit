@@ -10,6 +10,10 @@ Reports per arm:
   draft acceptance  draft_n_accepted / draft_n from timings, else vLLM speculative_decoding
   validity rate     strict JSON parse (no duplicate keys) that validates against the schema
 
+Each row records the response's own model field when present. The receipt keeps
+"model" as the requested id and adds served_models plus a three-state attribution
+verdict (reported_match, substituted, not_reported), matching qwen4_bench_suite.py.
+
 Standard library only. Offline except for the endpoint argument.
 
     python bench/structured_output_ab.py run \
@@ -360,6 +364,7 @@ def interpret_response(captured, schema=SCHEMA):
         "ok": False, "error": None, "error_detail": None,
         "valid": False, "validation_errors": [],
         "text": None, "text_field": None, "finish_reason": None,
+        "served_model": None,
         "completion_tokens": None, "prompt_tokens": None, "elapsed_s": captured.get("elapsed_s"),
         "decode_tps": None, "tok_s_source": None,
         "draft_tokens": None, "accepted_draft_tokens": None, "draft_source": None,
@@ -446,9 +451,13 @@ def interpret_response(captured, schema=SCHEMA):
         draft_tokens = accepted_draft = None
 
     valid, validation_errors = validate_text(text, schema)
+    served_model = document.get("model")
+    if not isinstance(served_model, str) or not served_model:
+        served_model = None
     row.update({
         "ok": True, "valid": valid, "validation_errors": validation_errors,
         "text": text, "text_field": field, "finish_reason": choice.get("finish_reason"),
+        "served_model": served_model,
         "completion_tokens": completion_tokens, "prompt_tokens": prompt_tokens,
         "decode_tps": decode_tps, "tok_s_source": tok_s_source,
         "draft_tokens": draft_tokens, "accepted_draft_tokens": accepted_draft,
@@ -493,6 +502,30 @@ def summarize_arm(rows):
         "draft_acceptance": (accepted / drafted) if drafted > 0 else None,
         "truncated": sum(1 for r in answered if r.get("finish_reason") == "length"),
     }
+
+
+def attribution_of(requested_model, served_models):
+    """Did the endpoint serve the model this receipt names? THREE states.
+
+      reported_match  every response named the requested model
+      substituted     the endpoint named a DIFFERENT model, so this receipt's
+                      `model` line and this run do not describe the same thing
+      not_reported    no response carried a `model` field, so nothing was ever
+                      established. NOT a pass: unknown is not matching.
+    """
+    served = sorted(m for m in (served_models or ()) if m)
+    if not served:
+        verdict = "not_reported"
+        note = "no response stated a model; the served model is unknown"
+    elif served == [requested_model]:
+        verdict = "reported_match"
+        note = "every response named the requested model"
+    else:
+        verdict = "substituted"
+        note = ("the endpoint served a model this receipt did not name: "
+                + ", ".join(served))
+    return {"requested_model": requested_model, "served_models": served,
+            "verdict": verdict, "note": note}
 
 
 def run_enforcement_probe(endpoint, model, http_post=None, timeout=600):
@@ -541,12 +574,17 @@ def run_suite(endpoint, model, http_post=None, cases=None, repeats=2, max_tokens
                 break
     planned = len(cases) * repeats * len(ARMS)
     summary = {arm: summarize_arm([row for row in rows if row["arm"] == arm]) for arm in ARMS}
+    served = {row.get("served_model") for row in [probe["row"]] + rows
+              if isinstance(row.get("served_model"), str) and row.get("served_model")}
+    served_models = sorted(served)
     complete = probe["proven"] and len(rows) == planned and aborted is None
     return {
         "task": "inference-serving-20261219 C1 structured-output overhead",
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "endpoint": endpoint,
         "model": model,
+        "served_models": served_models,
+        "attribution": attribution_of(model, served_models),
         "arms": list(ARMS),
         "schema": SCHEMA,
         "schema_sha256": schema_sha256(),
@@ -575,9 +613,13 @@ def _fmt_tps(value):
 def render_summary(receipt):
     probe = receipt.get("enforcement") or {}
     probe_text = "PROVEN" if probe.get("proven") else "FAILED (%s)" % (probe.get("reason"),)
+    attribution = receipt.get("attribution") or {}
+    served = ", ".join(receipt.get("served_models") or []) or "none"
     lines = [
         "model: %s  endpoint: %s  complete: %s" % (
             receipt["model"], receipt["endpoint"], receipt["complete"]),
+        "served_models: %s  attribution: %s (%s)" % (
+            served, attribution.get("verdict"), attribution.get("note")),
         "enforcement probe: %s" % probe_text,
         "| arm | answered/requests | errors | median tok/s | tok/s sources | draft accepted/drafted | acceptance | valid/answered | validity |",
         "|---|---:|---:|---:|---|---:|---:|---:|---:|",
