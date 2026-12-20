@@ -574,9 +574,8 @@ def run_suite(endpoint, model, http_post=None, cases=None, repeats=2, max_tokens
                 break
     planned = len(cases) * repeats * len(ARMS)
     summary = {arm: summarize_arm([row for row in rows if row["arm"] == arm]) for arm in ARMS}
-    served = {row.get("served_model") for row in [probe["row"]] + rows
-              if isinstance(row.get("served_model"), str) and row.get("served_model")}
-    served_models = sorted(served)
+    served_models = sorted({row["served_model"] for row in [probe["row"]] + rows
+                            if row["served_model"]})
     complete = probe["proven"] and len(rows) == planned and aborted is None
     return {
         "task": "inference-serving-20261219 C1 structured-output overhead",

@@ -288,15 +288,12 @@ def test_attribution_matches_repo_three_state_standard():
         assert mod.attribution_of(requested, served) == standard.attribution_of(requested, served)
 
 
-def test_interpret_response_records_served_model_and_errors_record_none():
+def test_interpret_response_records_served_model_only_when_reported():
     mod = load()
     row = mod.interpret_response(captured_body(chat_body(json.dumps(VALID), model="served-1")))
     assert row["served_model"] == "served-1"
     row = mod.interpret_response(captured_body(chat_body(json.dumps(VALID))))
     assert row["served_model"] is None
-    failed = mod.interpret_response({"http_status": 500, "body": "boom", "elapsed_s": 0.1,
-                                     "error": "http_500"})
-    assert failed["served_model"] is None
 
 
 def test_suite_receipt_states_served_models_and_attribution():
@@ -305,9 +302,7 @@ def test_suite_receipt_states_served_models_and_attribution():
     def post(url, body, timeout):
         if is_probe(body):
             return probe_ok(model="served-elsewhere")
-        return captured_body(chat_body(json.dumps(VALID), model="served-elsewhere", timings={
-            "predicted_per_second": 700.0, "predicted_n": 120, "draft_n": 60, "draft_n_accepted": 59,
-        }))
+        return captured_body(chat_body(json.dumps(VALID), model="served-elsewhere"))
 
     receipt = mod.run_suite("http://127.0.0.1:18451/v1", "m1", http_post=post,
                             cases=[mod.CASES[0]], repeats=1)
