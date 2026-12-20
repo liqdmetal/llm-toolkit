@@ -92,11 +92,30 @@ def test_schema_accepts_valid_shape_and_rejects_each_contract_break():
     too_short = copy.deepcopy(VALID)
     too_short["vendor"]["country"] = "USA"
     breaks.append((too_short, "maxLength"))
+    too_long = copy.deepcopy(VALID)
+    too_long["notes"] = "x" * 201
+    breaks.append((too_long, "maxLength"))
+    no_items = copy.deepcopy(VALID)
+    no_items["line_items"] = []
+    breaks.append((no_items, "minItems"))
+    over_max = copy.deepcopy(VALID)
+    over_max["line_items"][0]["quantity"] = 1001
+    breaks.append((over_max, "maximum"))
+    negative_price = copy.deepcopy(VALID)
+    negative_price["line_items"][0]["unit_price"] = -0.01
+    breaks.append((negative_price, "minimum"))
 
     for broken, needle in breaks:
         errors = mod.validate_schema(mod.strict_json(json.dumps(broken)), mod.SCHEMA)
         assert errors, "schema accepted a broken sample: %r" % (broken,)
         assert any(needle in error for error in errors), errors
+
+    nullable = copy.deepcopy(VALID)
+    nullable["vendor"]["tax_id"] = None
+    assert mod.validate_schema(mod.strict_json(json.dumps(nullable)), mod.SCHEMA) == []
+    whole_float = copy.deepcopy(VALID)
+    whole_float["line_items"][0]["quantity"] = 2.0
+    assert mod.validate_schema(mod.strict_json(json.dumps(whole_float)), mod.SCHEMA) == []
 
 
 def test_validity_rejects_duplicate_keys_prose_and_nonstandard_constants():
@@ -114,19 +133,20 @@ def test_validity_rejects_duplicate_keys_prose_and_nonstandard_constants():
 
 def test_free_and_constrained_arms_send_the_same_messages():
     mod = load()
-    prompt = mod.build_prompt(mod.CASES[0])
-    _, free = mod.build_request("http://127.0.0.1:18451/v1", "m1", prompt, "free", 512)
-    _, constrained = mod.build_request("http://127.0.0.1:18451/v1", "m1", prompt, "constrained", 512)
+    for case in mod.CASES:
+        prompt = mod.build_prompt(case)
+        _, free = mod.build_request("http://127.0.0.1:18451/v1", "m1", prompt, "free", 512)
+        _, constrained = mod.build_request("http://127.0.0.1:18451/v1", "m1", prompt, "constrained", 512)
 
-    assert free["messages"] == constrained["messages"]
-    assert free["model"] == constrained["model"] == "m1"
-    for key in ("max_tokens", "temperature", "top_p", "seed", "stream", "chat_template_kwargs"):
-        assert free[key] == constrained[key]
-    assert "response_format" not in free
-    response_format = constrained["response_format"]
-    assert response_format["type"] == "json_schema"
-    assert response_format["json_schema"]["strict"] is True
-    assert response_format["json_schema"]["schema"] == mod.SCHEMA
+        assert free["messages"] == constrained["messages"]
+        assert free["model"] == constrained["model"] == "m1"
+        for key in ("max_tokens", "temperature", "top_p", "seed", "stream", "chat_template_kwargs"):
+            assert free[key] == constrained[key]
+        assert "response_format" not in free
+        response_format = constrained["response_format"]
+        assert response_format["type"] == "json_schema"
+        assert response_format["json_schema"]["strict"] is True
+        assert response_format["json_schema"]["schema"] == mod.SCHEMA
 
 
 def test_engine_timings_drive_tok_s_and_draft_acceptance():
@@ -164,6 +184,22 @@ def test_vllm_speculative_metrics_supply_draft_counts_when_timings_are_absent():
     assert row["draft_source"] == "metrics.speculative_decoding"
 
 
+def test_zero_drafted_tokens_is_observed_with_undefined_acceptance():
+    mod = load()
+
+    def post(url, body, timeout):
+        return captured_body(chat_body(json.dumps(VALID), timings={
+            "predicted_per_second": 700.0, "predicted_n": 120, "draft_n": 0, "draft_n_accepted": 0,
+        }))
+
+    receipt = mod.run_suite("http://127.0.0.1:18451/v1", "m1", http_post=post,
+                            cases=[mod.CASES[0]], repeats=1)
+    arm = receipt["summary"]["free"]
+    assert arm["requests_with_draft_counts"] == 1
+    assert arm["draft_tokens"] == 0 and arm["accepted_draft_tokens"] == 0
+    assert arm["draft_acceptance"] is None
+
+
 def test_failed_request_is_not_a_zero_token_valid_answer():
     mod = load()
     cases = [mod.CASES[0], mod.CASES[1]]
@@ -186,6 +222,10 @@ def test_failed_request_is_not_a_zero_token_valid_answer():
     assert constrained["validity_rate"] is None and constrained["median_tok_s"] is None
     assert constrained["draft_acceptance"] is None
     assert constrained["valid"] == 0
+    constrained_rows = [row for row in receipt["rows"] if row["arm"] == "constrained"]
+    assert all(row["error_detail"] == "bad schema" for row in constrained_rows)
+    free_rows = [row for row in receipt["rows"] if row["arm"] == "free"]
+    assert all(row["error_detail"] is None for row in free_rows)
 
 
 def test_transport_failure_aborts_and_marks_receipt_incomplete():

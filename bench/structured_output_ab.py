@@ -227,9 +227,8 @@ def validate_schema(value, schema, path="$"):
         allowed = expected if isinstance(expected, list) else [expected]
         if not any(_matches_type(value, kind) for kind in allowed):
             return ["%s: expected type %s, got %s" % (path, expected, type(value).__name__)]
-    if "enum" in schema:
-        if not any(_json_equal(value, option) for option in schema["enum"]):
-            errors.append("%s: %r is not in enum %r" % (path, value, schema["enum"]))
+    if "enum" in schema and not any(_json_equal(value, option) for option in schema["enum"]):
+        errors.append("%s: %r is not in enum %r" % (path, value, schema["enum"]))
     if isinstance(value, dict):
         for key in schema.get("required", []):
             if key not in value:
@@ -307,10 +306,15 @@ def _positive_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
 
 
+def _excerpt(value, limit=500):
+    return value[:limit] if isinstance(value, str) else None
+
+
 def interpret_response(captured):
     """Turn one captured HTTP response into a measurement row."""
     row = {
-        "ok": False, "error": None, "valid": False, "validation_errors": [],
+        "ok": False, "error": None, "error_detail": None,
+        "valid": False, "validation_errors": [],
         "text": None, "text_field": None, "finish_reason": None,
         "completion_tokens": None, "prompt_tokens": None, "elapsed_s": captured.get("elapsed_s"),
         "decode_tps": None, "tok_s_source": None,
@@ -319,9 +323,11 @@ def interpret_response(captured):
     }
     if captured.get("error"):
         row["error"] = captured["error"]
+        row["error_detail"] = _excerpt(captured.get("body"))
         return row
     if captured.get("http_status") != 200:
         row["error"] = "http_%s" % (captured.get("http_status"),)
+        row["error_detail"] = _excerpt(captured.get("body"))
         return row
     raw = captured.get("body")
     if not isinstance(raw, str):
@@ -331,18 +337,22 @@ def interpret_response(captured):
         document = json.loads(raw)
     except ValueError:
         row["error"] = "response_parse_error"
+        row["error_detail"] = _excerpt(raw)
         return row
     if not isinstance(document, dict):
         row["error"] = "response_not_object"
+        row["error_detail"] = _excerpt(raw)
         return row
     choices = document.get("choices")
     if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
         row["error"] = "malformed_response"
+        row["error_detail"] = _excerpt(raw)
         return row
     choice = choices[0]
     message = choice.get("message")
     if not isinstance(message, dict):
         row["error"] = "malformed_message"
+        row["error_detail"] = _excerpt(raw)
         return row
     text = message.get("content")
     field = "content"
@@ -354,6 +364,7 @@ def interpret_response(captured):
                 break
     if not isinstance(text, str) or not text.strip():
         row["error"] = "empty_content"
+        row["error_detail"] = _excerpt(raw)
         return row
 
     usage = document.get("usage") if isinstance(document.get("usage"), dict) else {}
