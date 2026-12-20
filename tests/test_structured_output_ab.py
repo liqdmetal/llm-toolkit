@@ -43,8 +43,10 @@ VALID = {
 }
 
 
-PROBE_VALID = {"enforcement_probe": "LANE-ENFORCED-9C4E1A", "nested": {"marker": 7319}}
-PROMPT_ONLY_PROBE = {"enforcement_probe": "PROMPT-ONLY", "nested": {"marker": 1}}
+PROBE_VALID = {"enforcement_probe": "LANE-ENFORCED-9C4E1A",
+              "nested": {"marker": "NESTED-ENFORCED-5D2B7F"}}
+PROMPT_ONLY_PROBE = {"enforcement_probe": "PROMPT-ONLY",
+                     "nested": {"marker": "PROMPT-NESTED"}}
 
 
 def load():
@@ -153,7 +155,7 @@ def test_enforcement_probe_prompt_omits_schema_literals_and_request_carries_sche
     _, body = mod.build_enforcement_probe_request("http://127.0.0.1:18451/v1", "m1")
     prompt = body["messages"][0]["content"]
     assert "LANE-ENFORCED-9C4E1A" not in prompt
-    assert "7319" not in prompt
+    assert "NESTED-ENFORCED-5D2B7F" not in prompt
     response_format = body["response_format"]
     assert response_format["type"] == "json_schema"
     assert response_format["json_schema"]["name"] == "enforcement_probe"
@@ -164,9 +166,9 @@ def test_enforcement_probe_prompt_omits_schema_literals_and_request_carries_sche
 def test_enforcement_probe_passes_only_with_schema_literals():
     mod = load()
 
-    def with_content(content):
+    def with_content(content, finish="stop"):
         def post(url, body, timeout):
-            return captured_body(chat_body(json.dumps(content)))
+            return captured_body(chat_body(json.dumps(content), finish=finish))
         return post
 
     proven = mod.run_enforcement_probe("http://127.0.0.1:18451/v1", "m1",
@@ -179,6 +181,10 @@ def test_enforcement_probe_passes_only_with_schema_literals():
     assert ignored["proven"] is False
     assert ignored["reason"] == "schema_not_enforced"
     assert ignored["row"]["valid"] is False
+
+    truncated = mod.run_enforcement_probe("http://127.0.0.1:18451/v1", "m1",
+                                          http_post=with_content(PROBE_VALID, finish="length"))
+    assert truncated["proven"] is False and truncated["reason"] == "probe_truncated"
 
     def unsupported(url, body, timeout):
         return {"http_status": 400, "body": "response_format not supported",
@@ -206,6 +212,47 @@ def test_suite_refuses_ab_run_when_enforcement_probe_fails():
     assert receipt["rows"] == []
     assert receipt["summary"]["free"]["requests"] == 0
     assert receipt["summary"]["free"]["validity_rate"] is None
+
+
+def test_cli_refuses_run_when_probe_is_ignored_or_rejected(tmp_path, monkeypatch, capsys):
+    mod = load()
+    receipt_path = tmp_path / "receipt.json"
+    calls = []
+
+    def ignored_post(url, body, timeout):
+        calls.append(body)
+        return captured_body(chat_body(json.dumps(PROMPT_ONLY_PROBE)))
+
+    monkeypatch.setattr(mod, "default_http_post", ignored_post)
+    code = mod.main(["run", "--endpoint", "http://127.0.0.1:18451/v1", "--model", "m1",
+                     "--out", str(receipt_path), "--repeats", "1"])
+    output = capsys.readouterr().out
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    assert code == 1
+    assert len(calls) == 1
+    assert "enforcement probe: FAILED (schema_not_enforced)" in output
+    assert receipt["complete"] is False
+    assert receipt["enforcement"]["proven"] is False
+    assert receipt["enforcement"]["reason"] == "schema_not_enforced"
+    assert receipt["rows"] == []
+
+    def rejecting_post(url, body, timeout):
+        if body.get("response_format"):
+            return {"http_status": 400, "body": "response_format not supported",
+                    "elapsed_s": 0.1, "error": "http_400"}
+        raise AssertionError("A/B request must not run after a rejected probe")
+
+    monkeypatch.setattr(mod, "default_http_post", rejecting_post)
+    code = mod.main(["run", "--endpoint", "http://127.0.0.1:18451/v1", "--model", "m1",
+                     "--out", str(receipt_path), "--repeats", "1"])
+    output = capsys.readouterr().out
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    assert code == 1
+    assert "enforcement probe: FAILED (http_400)" in output
+    assert receipt["complete"] is False
+    assert receipt["enforcement"]["reason"] == "http_400"
+    assert receipt["enforcement"]["row"]["error_detail"] == "response_format not supported"
+    assert receipt["rows"] == []
 
 
 def test_free_and_constrained_arms_send_the_same_messages():

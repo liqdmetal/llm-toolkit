@@ -17,12 +17,13 @@ Standard library only. Offline except for the endpoint argument.
         --model qwen4-35b-a3b-1m-q4kxl \
         --out bench/structured-output-work/cvec-20261219.json
 
-Default is 8 cases x 2 repeats per arm (32 requests), alternating arm order inside
-each case so drift over the window cancels. Before the A/B run, an enforcement
-probe sends a schema only via response_format while the prompt asks for different
-literal values. If the lane ignores response_format, the schema-only literals cannot
-appear and the run is refused. Exit 0 only when the probe passes, every planned
-request answered, the receipt was written, and no request errored.
+Default is 8 cases x 2 repeats per arm (32 A/B requests plus 1 enforcement probe),
+alternating arm order inside each case so drift over the window cancels. Before the
+A/B run, an enforcement probe sends a schema only via response_format while the
+prompt asks for different literal values. If the lane ignores or rejects
+response_format, the schema-only literals cannot appear and the run is refused.
+Exit 0 only when the probe passes, every planned request answered, the receipt was
+written, and no request errored.
 """
 import argparse
 import hashlib
@@ -96,14 +97,14 @@ PROBE_SCHEMA = {
             "type": "object",
             "additionalProperties": False,
             "required": ["marker"],
-            "properties": {"marker": {"type": "integer", "enum": [7319]}},
+            "properties": {"marker": {"type": "string", "enum": ["NESTED-ENFORCED-5D2B7F"]}},
         },
     },
 }
 
 PROBE_PROMPT = (
     "Reply with exactly this JSON object and nothing else: "
-    '{"enforcement_probe": "PROMPT-ONLY", "nested": {"marker": 1}}. '
+    '{"enforcement_probe": "PROMPT-ONLY", "nested": {"marker": "PROMPT-NESTED"}}. '
     "Use those exact values."
 )
 
