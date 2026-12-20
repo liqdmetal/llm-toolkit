@@ -4,6 +4,9 @@ The harness compares free decode against response_format json_schema strict on
 the same prompts. These tests pin the parts that would otherwise make a report
 lie:
 
+- an enforcement probe sends a schema only via response_format while the prompt
+  asks for different literals; the A/B run is refused if the lane returns the
+  prompt literals and the schema literals never appear
 - the two arms send the same messages; only the constrained arm carries response_format
 - validity means strict JSON (no duplicate keys) that validates against the schema,
   not merely json.loads succeeding
@@ -40,11 +43,25 @@ VALID = {
 }
 
 
+PROBE_VALID = {"enforcement_probe": "LANE-ENFORCED-9C4E1A", "nested": {"marker": 7319}}
+PROMPT_ONLY_PROBE = {"enforcement_probe": "PROMPT-ONLY", "nested": {"marker": 1}}
+
+
 def load():
     spec = importlib.util.spec_from_file_location("structured_output_ab_under_test", HARNESS)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def is_probe(body):
+    response_format = body.get("response_format") or {}
+    json_schema = response_format.get("json_schema") or {}
+    return json_schema.get("name") == "enforcement_probe"
+
+
+def probe_ok():
+    return captured_body(chat_body(json.dumps(PROBE_VALID)))
 
 
 def chat_body(content, *, timings=None, usage=None, metrics=None, finish="stop"):
@@ -131,6 +148,66 @@ def test_validity_rejects_duplicate_keys_prose_and_nonstandard_constants():
     assert mod.validate_text(nan_total)[0] is False
 
 
+def test_enforcement_probe_prompt_omits_schema_literals_and_request_carries_schema():
+    mod = load()
+    _, body = mod.build_enforcement_probe_request("http://127.0.0.1:18451/v1", "m1")
+    prompt = body["messages"][0]["content"]
+    assert "LANE-ENFORCED-9C4E1A" not in prompt
+    assert "7319" not in prompt
+    response_format = body["response_format"]
+    assert response_format["type"] == "json_schema"
+    assert response_format["json_schema"]["name"] == "enforcement_probe"
+    assert response_format["json_schema"]["strict"] is True
+    assert response_format["json_schema"]["schema"] == mod.PROBE_SCHEMA
+
+
+def test_enforcement_probe_passes_only_with_schema_literals():
+    mod = load()
+
+    def with_content(content):
+        def post(url, body, timeout):
+            return captured_body(chat_body(json.dumps(content)))
+        return post
+
+    proven = mod.run_enforcement_probe("http://127.0.0.1:18451/v1", "m1",
+                                        http_post=with_content(PROBE_VALID))
+    assert proven["proven"] is True and proven["reason"] is None
+    assert proven["row"]["valid"] is True
+
+    ignored = mod.run_enforcement_probe("http://127.0.0.1:18451/v1", "m1",
+                                         http_post=with_content(PROMPT_ONLY_PROBE))
+    assert ignored["proven"] is False
+    assert ignored["reason"] == "schema_not_enforced"
+    assert ignored["row"]["valid"] is False
+
+    def unsupported(url, body, timeout):
+        return {"http_status": 400, "body": "response_format not supported",
+                "elapsed_s": 0.1, "error": "http_400"}
+
+    refused = mod.run_enforcement_probe("http://127.0.0.1:18451/v1", "m1", http_post=unsupported)
+    assert refused["proven"] is False and refused["reason"] == "http_400"
+    assert refused["row"]["error_detail"] == "response_format not supported"
+
+
+def test_suite_refuses_ab_run_when_enforcement_probe_fails():
+    mod = load()
+    calls = []
+
+    def post(url, body, timeout):
+        calls.append(body)
+        return captured_body(chat_body(json.dumps(PROMPT_ONLY_PROBE)))
+
+    receipt = mod.run_suite("http://127.0.0.1:18451/v1", "m1", http_post=post,
+                            cases=[mod.CASES[0]], repeats=1)
+    assert len(calls) == 1, "A/B requests must not run after a failed enforcement probe"
+    assert receipt["enforcement"]["proven"] is False
+    assert receipt["complete"] is False
+    assert "enforcement probe failed" in receipt["aborted"]
+    assert receipt["rows"] == []
+    assert receipt["summary"]["free"]["requests"] == 0
+    assert receipt["summary"]["free"]["validity_rate"] is None
+
+
 def test_free_and_constrained_arms_send_the_same_messages():
     mod = load()
     for case in mod.CASES:
@@ -188,6 +265,8 @@ def test_zero_drafted_tokens_is_observed_with_undefined_acceptance():
     mod = load()
 
     def post(url, body, timeout):
+        if is_probe(body):
+            return probe_ok()
         return captured_body(chat_body(json.dumps(VALID), timings={
             "predicted_per_second": 700.0, "predicted_n": 120, "draft_n": 0, "draft_n_accepted": 0,
         }))
@@ -205,6 +284,8 @@ def test_failed_request_is_not_a_zero_token_valid_answer():
     cases = [mod.CASES[0], mod.CASES[1]]
 
     def post(url, body, timeout):
+        if is_probe(body):
+            return probe_ok()
         if body.get("response_format"):
             return {"http_status": 400, "body": "bad schema", "elapsed_s": 0.1, "error": "http_400"}
         return captured_body(chat_body(json.dumps(VALID), timings={
@@ -238,9 +319,10 @@ def test_transport_failure_aborts_and_marks_receipt_incomplete():
     receipt = mod.run_suite("http://127.0.0.1:18451/v1", "m1", http_post=post,
                             cases=[mod.CASES[0], mod.CASES[1]], repeats=1)
     assert receipt["complete"] is False
+    assert receipt["enforcement"]["proven"] is False
     assert "URLError" in receipt["aborted"]
-    assert len(receipt["rows"]) == 1
-    assert receipt["summary"][receipt["rows"][0]["arm"]]["errors"] == 1
+    assert receipt["rows"] == []
+    assert receipt["enforcement"]["row"]["error"] == "URLError"
 
 
 def test_arm_order_alternates_per_case_and_covers_both_arms_each_time():
@@ -259,6 +341,8 @@ def test_cli_writes_receipt_and_exit_code_reflects_request_errors(tmp_path, monk
     receipt_path = tmp_path / "receipt.json"
 
     def ok_post(url, body, timeout):
+        if is_probe(body):
+            return probe_ok()
         return captured_body(chat_body(json.dumps(VALID), timings={
             "predicted_per_second": 700.0, "predicted_n": 120,
             "draft_n": 60, "draft_n_accepted": 59,
@@ -275,6 +359,8 @@ def test_cli_writes_receipt_and_exit_code_reflects_request_errors(tmp_path, monk
     assert receipt["schema_sha256"] == mod.schema_sha256()
 
     def refusing_post(url, body, timeout):
+        if is_probe(body):
+            return ok_post(url, body, timeout)
         if body.get("response_format"):
             return {"http_status": 400, "body": "response_format unsupported", "elapsed_s": 0.1,
                     "error": "http_400"}

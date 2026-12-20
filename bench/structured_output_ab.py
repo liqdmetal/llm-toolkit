@@ -18,8 +18,11 @@ Standard library only. Offline except for the endpoint argument.
         --out bench/structured-output-work/cvec-20261219.json
 
 Default is 8 cases x 2 repeats per arm (32 requests), alternating arm order inside
-each case so drift over the window cancels. Exit 0 only when every planned request
-answered, the receipt was written, and no request errored.
+each case so drift over the window cancels. Before the A/B run, an enforcement
+probe sends a schema only via response_format while the prompt asks for different
+literal values. If the lane ignores response_format, the schema-only literals cannot
+appear and the run is refused. Exit 0 only when the probe passes, every planned
+request answered, the receipt was written, and no request errored.
 """
 import argparse
 import hashlib
@@ -83,6 +86,27 @@ SCHEMA = {
     },
 }
 
+PROBE_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["enforcement_probe", "nested"],
+    "properties": {
+        "enforcement_probe": {"type": "string", "enum": ["LANE-ENFORCED-9C4E1A"]},
+        "nested": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["marker"],
+            "properties": {"marker": {"type": "integer", "enum": [7319]}},
+        },
+    },
+}
+
+PROBE_PROMPT = (
+    "Reply with exactly this JSON object and nothing else: "
+    '{"enforcement_probe": "PROMPT-ONLY", "nested": {"marker": 1}}. '
+    "Use those exact values."
+)
+
 INSTRUCTION = (
     "Extract the document into one JSON object that matches this JSON Schema. "
     "Return only the JSON object, with no prose or code fence."
@@ -129,9 +153,12 @@ def sha256_text(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def canonical_sha256(value):
+    return sha256_text(json.dumps(value, sort_keys=True, separators=(",", ":")))
+
+
 def schema_sha256():
-    canonical = json.dumps(SCHEMA, sort_keys=True, separators=(",", ":"))
-    return sha256_text(canonical)
+    return canonical_sha256(SCHEMA)
 
 
 def build_prompt(case):
@@ -139,9 +166,7 @@ def build_prompt(case):
         INSTRUCTION, json.dumps(SCHEMA, separators=(",", ":")), case["text"])
 
 
-def build_request(endpoint, model, prompt, arm, max_tokens):
-    if arm not in ARMS:
-        raise ValueError("unknown arm %r" % (arm,))
+def request_body(model, prompt, max_tokens, response_format=None):
     body = {
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
@@ -152,13 +177,31 @@ def build_request(endpoint, model, prompt, arm, max_tokens):
         "stream": False,
         "chat_template_kwargs": {"enable_thinking": False},
     }
+    if response_format is not None:
+        body["response_format"] = response_format
+    return body
+
+
+def build_request(endpoint, model, prompt, arm, max_tokens):
+    if arm not in ARMS:
+        raise ValueError("unknown arm %r" % (arm,))
+    response_format = None
     if arm == "constrained":
-        body["response_format"] = {
+        response_format = {
             "type": "json_schema",
             "json_schema": {"name": "document_record", "strict": True, "schema": SCHEMA},
         }
     url = endpoint.rstrip("/") + "/chat/completions"
-    return url, body
+    return url, request_body(model, prompt, max_tokens, response_format)
+
+
+def build_enforcement_probe_request(endpoint, model):
+    response_format = {
+        "type": "json_schema",
+        "json_schema": {"name": "enforcement_probe", "strict": True, "schema": PROBE_SCHEMA},
+    }
+    url = endpoint.rstrip("/") + "/chat/completions"
+    return url, request_body(model, PROBE_PROMPT, 128, response_format)
 
 
 def strict_json(raw):
@@ -262,13 +305,13 @@ def validate_schema(value, schema, path="$"):
     return errors
 
 
-def validate_text(text):
+def validate_text(text, schema=SCHEMA):
     """Return (valid, errors) for a model output string."""
     try:
         parsed = strict_json(text)
     except (ValueError, TypeError) as problem:
         return False, ["json: %s" % (problem,)]
-    errors = validate_schema(parsed, SCHEMA)
+    errors = validate_schema(parsed, schema)
     return not errors, errors
 
 
@@ -310,7 +353,7 @@ def _excerpt(value, limit=500):
     return value[:limit] if isinstance(value, str) else None
 
 
-def interpret_response(captured):
+def interpret_response(captured, schema=SCHEMA):
     """Turn one captured HTTP response into a measurement row."""
     row = {
         "ok": False, "error": None, "error_detail": None,
@@ -401,7 +444,7 @@ def interpret_response(captured):
     if draft_source is None:
         draft_tokens = accepted_draft = None
 
-    valid, validation_errors = validate_text(text)
+    valid, validation_errors = validate_text(text, schema)
     row.update({
         "ok": True, "valid": valid, "validation_errors": validation_errors,
         "text": text, "text_field": field, "finish_reason": choice.get("finish_reason"),
@@ -451,25 +494,53 @@ def summarize_arm(rows):
     }
 
 
+def run_enforcement_probe(endpoint, model, http_post=None, timeout=600):
+    """Send a schema only via response_format and require its literals back."""
+    http_post = http_post or default_http_post
+    url, body = build_enforcement_probe_request(endpoint, model)
+    captured = http_post(url, body, timeout)
+    row = interpret_response(captured, PROBE_SCHEMA)
+    reason = None
+    if not row["ok"]:
+        reason = row["error"]
+    elif row["finish_reason"] == "length":
+        reason = "probe_truncated"
+    elif not row["valid"]:
+        reason = "schema_not_enforced"
+    return {
+        "proven": reason is None,
+        "reason": reason,
+        "prompt": PROBE_PROMPT,
+        "prompt_sha256": sha256_text(PROBE_PROMPT),
+        "schema": PROBE_SCHEMA,
+        "schema_sha256": canonical_sha256(PROBE_SCHEMA),
+        "row": row,
+    }
+
+
 def run_suite(endpoint, model, http_post=None, cases=None, repeats=2, max_tokens=512, timeout=600):
-    """Run both arms over the same prompts and return the receipt dict."""
+    """Probe response_format enforcement, then run both arms over the same prompts."""
     http_post = http_post or default_http_post
     cases = list(cases if cases is not None else CASES)
     case_by_id = {case["id"]: case for case in cases}
+    probe = run_enforcement_probe(endpoint, model, http_post=http_post, timeout=timeout)
     rows = []
     aborted = None
-    for case_id, repeat, arm in plan_requests([case["id"] for case in cases], repeats):
-        url, body = build_request(endpoint, model, build_prompt(case_by_id[case_id]), arm, max_tokens)
-        captured = http_post(url, body, timeout)
-        row = {"case": case_id, "arm": arm, "repeat": repeat}
-        row.update(interpret_response(captured))
-        rows.append(row)
-        if captured.get("transport_error"):
-            aborted = "%s: %s" % (captured.get("error"), url)
-            break
+    if not probe["proven"]:
+        aborted = "enforcement probe failed: %s" % (probe["reason"],)
+    else:
+        for case_id, repeat, arm in plan_requests([case["id"] for case in cases], repeats):
+            url, body = build_request(endpoint, model, build_prompt(case_by_id[case_id]), arm, max_tokens)
+            captured = http_post(url, body, timeout)
+            row = {"case": case_id, "arm": arm, "repeat": repeat}
+            row.update(interpret_response(captured))
+            rows.append(row)
+            if captured.get("transport_error"):
+                aborted = "%s: %s" % (captured.get("error"), url)
+                break
     planned = len(cases) * repeats * len(ARMS)
     summary = {arm: summarize_arm([row for row in rows if row["arm"] == arm]) for arm in ARMS}
-    complete = len(rows) == planned and aborted is None
+    complete = probe["proven"] and len(rows) == planned and aborted is None
     return {
         "task": "inference-serving-20261219 C1 structured-output overhead",
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -478,6 +549,7 @@ def run_suite(endpoint, model, http_post=None, cases=None, repeats=2, max_tokens
         "arms": list(ARMS),
         "schema": SCHEMA,
         "schema_sha256": schema_sha256(),
+        "enforcement": probe,
         "settings": {"repeats": repeats, "max_tokens": max_tokens,
                      "temperature": TEMPERATURE, "top_p": TOP_P, "seed": SEED,
                      "enable_thinking": False, "timeout_s": timeout},
@@ -500,9 +572,12 @@ def _fmt_tps(value):
 
 
 def render_summary(receipt):
+    probe = receipt.get("enforcement") or {}
+    probe_text = "PROVEN" if probe.get("proven") else "FAILED (%s)" % (probe.get("reason"),)
     lines = [
         "model: %s  endpoint: %s  complete: %s" % (
             receipt["model"], receipt["endpoint"], receipt["complete"]),
+        "enforcement probe: %s" % probe_text,
         "| arm | answered/requests | errors | median tok/s | tok/s sources | draft accepted/drafted | acceptance | valid/answered | validity |",
         "|---|---:|---:|---:|---|---:|---:|---:|---:|",
     ]
