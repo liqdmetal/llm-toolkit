@@ -11,3 +11,7 @@ bench/results/*.jsonl.gz
 
 # Hermes local mission state
 .mission.json
+
+# Local secrets
+.env
+.env.*

@@ -386,3 +386,24 @@ Remedy, recommended and NOT run here: relabel the venv's interpreter symlinks to
 Nothing is bound to 18451 or 18453 on the 3090 (card-side curl http=000). 5090 side of the same
 probe: `:18452` health 200 serving `qwen4-35b-a3b-stock-cvec-4kxl`, `:18461` serves
 `vex-35b-5080`, and `:18453`, `:8090`, `:11434` refuse from Windows.
+
+
+## CORRECTION, 2026-12-17 07:38 MST: the 5080 serves Gemma 4 again, the 5090 lane is key-gated on loopback, and the 3090 cannot be reached
+
+Measured from Windows first (curl with the exit code), then on the 5090 over ssh.
+
+| claim above | measured now (2026-12-17 07:38 MST) |
+|---|---|
+| 5080 `:8080` refused, lane down (2026-12-13) | **http 200**; serves `Huihui Gemma 4 26B A4B Abliterated` on basalt, `n_ctx` 32,768, status loaded |
+| 5090 `:18452` health 200 serving `qwen4-35b-a3b-stock-cvec-4kxl` (2026-12-16 06:30 UTC) | `:18452` answers **401 authentication_error**; the serving lane is `:18451` on the 5090 |
+| 3090 lane enabled and crash-looping | unreachable: ssh connect timed out, Windows rc=28 on :11434, :18451 and :8090 |
+
+The 5080 lane is live: one compute process, `basalt.exe` pid 32876, card at **96-97 % util / 14,504 of 16,303 MiB** - the lane is the tenant, not a bystander. Windows dials: `:8080` http 200, `:18452` http 401 (key-gated forward up), every other local port rc=7 refused. The full-unload guard returns the card when the owner needs it, so this row is a measurement, not a guarantee.
+
+The 5090: `strata-qwen4-1m.service` active and enabled, MainPID 449971, **NRestarts=1**, ExecMainStatus=0, ActiveEnterTimestamp Wed 2026-12-16 22:28:58 CST; strata pid 449981 holds **26,542 MiB** and the card reads 0 % util / 26,667 MiB. The listener binds **127.0.0.1:18451 only**: card-side `/health` 200, `/v1/models` 401, `/metrics` 401; firewalld lists 18451/tcp but the bind is loopback so the LAN address refuses (rc=7 from Windows).
+
+The 3090 is **unreachable, not dead**: ssh to 192.168.1.124 timed out and Windows got rc=28 on all three lane ports. A timeout is a route or power gap; nothing here says the card or the unit failed.
+
+### Throughput: NOT CLAIMED
+
+DELTA attempt on the 5080 `:8080` lane (Gemma 4, `enable_thinking` false, `max_tokens` 4 vs 64, four pairs interleaved): 4-token arm mean **4.791 s**, spread **4.955**; 64-token arm mean **5.947 s**, spread **7.433**; the two pair rates 8.62 and 11.75 tok/s, median **10.19**, spread 3.13. The arm spread (4.955 s) is four times the mean difference (1.156 s), and the card sat at 96-97 % under the lane's own tenant, so the effect is inside the drift and no rate is published: 10.19 tok/s is a contention artefact, not a capability figure.
