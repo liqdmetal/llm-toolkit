@@ -15,3 +15,6 @@ bench/results/*.jsonl.gz
 # Local secrets
 .env
 .env.*
+
+# dualuse_arms.py scratch results
+bench/dualuse-work/
