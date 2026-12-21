@@ -45,7 +45,8 @@ import urllib.request
 # process, not the card, and reports the two fastest machines on this desk as
 # slow. Worse, both vLLM lanes are key-gated, so the old roster made the bench
 # print **FAILED** for two serving cards -- the same word a crashed daemon
-# renders as, while ROUTING.md already states that a 401 is not a down lane.
+# renders as, while the routing doc of the time (comms-lane/ROUTING.md, removed
+# since) already stated that a 401 is not a down lane.
 #
 # Addresses stay RFC 5737 placeholders because this file is committed and the
 # real LAN addresses are redacted by design. The override is the idiom
@@ -138,8 +139,8 @@ def ollama_once(base, model):
     # the receipt stated a speed the server never gave. A router reading that
     # receipt skips a working lane and falls through to a billed one -- the
     # exact outcome this stack exists to prevent, arrived at THROUGH the
-    # receipt. Same rule shape.py states for its usage dict and fleet_probe
-    # states for residency: absent is not zero.
+    # receipt. Same rule the removed shape.py stated for its usage dict and
+    # fleet_probe stated for residency: absent is not zero.
     dec_n = d.get("eval_count")
     dec_d = d.get("eval_duration")
     dec_s = (dec_d / 1e9) if dec_d else None
@@ -434,8 +435,8 @@ def measure(lane, reps):
             else:
                 samples.append(openai_once(base, model, api_key=api_key))
         except urllib.error.HTTPError as exc:
-            # A 401 PROVES THE PORT IS ALIVE. ROUTING.md states this rule for
-            # the 5090 lane and this file contradicted it: a keyed lane
+            # A 401 PROVES THE PORT IS ALIVE. The routing doc (removed since)
+            # stated this rule for the 5090 lane and this file contradicted it: a keyed lane
             # rendered as **FAILED**, the same word a crashed daemon renders
             # as, so the bench called two serving cards dead.
             unauthorized = exc.code in (401, 403)

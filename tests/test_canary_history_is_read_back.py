@@ -175,7 +175,11 @@ def test_no_jsonl_means_not_compared_not_first_run(monkeypatch, capsys):
 def test_the_patched_source_has_one_line_ending_kind():
     """A mixed-ending source is how this repo's edits have bitten before."""
     body = CANARY.read_bytes()
-    lone_lf = body.count(b"\n") - body.count(b"\r\n")
+    crlf = body.count(b"\r\n")
+    lone_lf = body.count(b"\n") - crlf
     bare_cr = body.replace(b"\r\n", b"").count(b"\r")
-    assert lone_lf == 0, "%d lone LF line ending(s)" % lone_lf
+    # one kind, whichever the checkout uses: all CRLF (Windows, autocrlf) or
+    # all LF (Linux, CI). Mixed is the defect.
+    assert crlf == 0 or lone_lf == 0, (
+        "mixed endings: %d CRLF and %d lone LF" % (crlf, lone_lf))
     assert bare_cr == 0, "%d bare CR line ending(s)" % bare_cr

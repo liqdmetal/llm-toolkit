@@ -183,7 +183,6 @@ REPO_SOURCES = (
     ("docs/vllm-kv-sizing.md", "prose"),
     ("comms-lane/vllm_kv_probe.py", "code"),
     ("comms-lane/vllm_prefix_cache_probe.py", "code"),
-    ("comms-lane/shape.py", "code"),
 )
 
 # For the larger corpus: every doc and module in the repo, capped per file and in
@@ -197,6 +196,10 @@ def _repo_segments(max_chars: int = 9000) -> list[dict[str, str]]:
     for name, kind in REPO_SOURCES:
         path = root / name
         if not path.exists():
+            # a listed source that is gone changes the corpus, so two runs stop
+            # being comparable; say so instead of shrinking silently
+            print("ppl_kl: corpus source missing, corpus is smaller: %s" % name,
+                  file=sys.stderr)
             continue
         text = path.read_text(encoding="utf-8", errors="replace")[:max_chars]
         out.append({"id": "repo-%s" % re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-"),

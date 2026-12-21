@@ -71,8 +71,9 @@ def suite():
     return _load("qwen4_suite_pinned", SUITE)
 
 
-def _prefixed(relpath):
-    r = subprocess.run(["git", "show", "HEAD:bench/hard/" + relpath],
+def _prefixed(sha):
+    # read the pinned pre-fix blob by its sha; HEAD carries the fixed script
+    r = subprocess.run(["git", "cat-file", "-p", sha],
                        cwd=str(REPO), capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     return r.stdout
@@ -95,7 +96,7 @@ def test_the_pre_fix_scripts_could_not_have_stated_the_served_model():
     checked = 0
     for name, sha in PREFIX_BLOBS.items():
         assert len(sha) == 40, "blob sha for %s is not full length" % name
-        blob = _prefixed(name)
+        blob = _prefixed(sha)
         # nothing records what came back
         assert "record(" not in blob, name
         assert "attribution_of" not in blob, name
