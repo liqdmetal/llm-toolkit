@@ -1,6 +1,7 @@
 name: Python tests
 
 on:
+  workflow_dispatch:
   pull_request:
     paths-ignore:
       - 'membership-gateway/**'

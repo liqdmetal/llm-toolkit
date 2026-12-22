@@ -1,6 +1,7 @@
 name: Membership gateway tests
 
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - 'membership-gateway/**'
