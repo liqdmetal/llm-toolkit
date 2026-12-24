@@ -154,7 +154,8 @@ Rollback: copy `start.sh.q5km-20261224` over `start.sh`, restart
 
 **3090.** The 390 W figures above are out of date. The card is at **280 W**, set by
 `/usr/local/sbin/gpu-powercap.sh`, written on 2026-12-16 "to take strain off the
-PSU", the same evening the box logged seven boots in about an hour. Its unit
+PSU", at 20:12 on a day when the box logged 31 boots, none after a recorded clean
+shutdown. The next boot after 20:25 that day was on 2026-12-22. Its unit
 is disabled, but user `a3090` ran the script by sudo 739 times between 15:38 and
 16:20 on 2026-12-24. Finding 3 ("one unspent lever") is withdrawn: **do not raise
 the limit until the PSU question is settled.**
