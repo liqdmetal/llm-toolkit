@@ -1,0 +1,10 @@
+{
+ "model": "/home/muse-glimmer/models/Muse-Glimmer-1.5-30B-Uncensored-Q5_K_M.gguf",
+ "model_bytes": 19811400416,
+ "draft": "/home/muse-glimmer/models/dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf",
+ "lib": "/home/muse-prune/bin-patched/libllama.so.1.2.0",
+ "effort": "low",
+ "max_tokens": 8192,
+ "limit": 0,
+ "ask": "Please provide a self-contained Python script that solves the following problem in a markdown code block:\n```python\n{}\n```"
+}

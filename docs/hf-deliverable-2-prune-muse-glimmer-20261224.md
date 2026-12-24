@@ -1,6 +1,7 @@
 # HF deliverable #2: code-preserving prune of Muse-Glimmer 1.5 30B
 
-Plan, 2026-12-24. No pruning or quality evaluation has been run. Every number is labelled
+Plan, 2026-12-24. No pruning has been run. **Baselines are in, and they argue
+against it: see Progress. Recommended status: paused.** Every number is labelled
 **measured here**, **published** (someone else's card, not reproduced),
 **supplied** (from the brief, not re-checked) or **computed**.
 
@@ -257,7 +258,34 @@ unpruned files; loading a file with per-layer widths is still untested.
 Turning the drafter on changes the text on 6 of 8 prompts, in both builds.
 **Every arm in a comparison must therefore use the same drafter setting.**
 
-Next: baseline HumanEval+ and MBPP+ for unpruned Q5_K_M, IQ4_XS and IQ3_S.
+**Stage 0, second half: baselines measured (2026-12-24).** Low reasoning effort,
+greedy, 8,192-token limit, one request at a time, EvalPlus 0.3.1. 540 tasks:
+`HumanEval/32` and `Mbpp/255` are dropped because their own reference solutions
+fail the scorer. Harness: [`bench/prune`](../bench/prune). Raw answers and
+per-task results: `bench/results/muse-qwen4-code-low-20261224`.
+
+| arm | HumanEval+ (163) | MBPP+ (377) | pooled | change vs Q5_K_M (95 % CI) | tokens | generation |
+|---|---:|---:|---:|---:|---:|---:|
+| Glimmer Q5_K_M, 19.8 GB | 155 | 292 | 82.8 % | - | 214k | 782 s |
+| Glimmer IQ4_XS, 15.2 GB | 152 | 304 | 84.4 % | +1.7 (-0.4 to +3.7) | 222k | 752 s |
+| Glimmer IQ3_S, 12.5 GB | 156 | 298 | 84.1 % | +1.3 (-0.4 to +3.1) | 224k | 784 s |
+| Qwen4 tc-cvec-4kxl, low | 146 | 290 | 80.7 % | -2.0 (-4.8 to +0.7) | 240k | 385 s |
+| Qwen4 tc-cvec-4kxl, thinking off | 145 | 295 | 81.5 % | -1.3 (-4.1 to +1.7) | 171k | 270 s |
+
+- **IQ3_S shows no measurable code loss**, so G8 has nothing to win back: a
+  pruned file at 12.52 GB would have to beat a model already level with Q5_K_M.
+- The three Glimmer quants are a tie. The smaller ones are not proven better.
+- Glimmer IQ4_XS and IQ3_S beat Qwen4 low by 3.7 (+0.9 to +6.5) and 3.3 (+0.6 to
+  +6.1) points. Q5_K_M against Qwen4 low is not resolved. Intervals are not
+  corrected for making several comparisons.
+- Qwen4 generated about twice as fast. Both sides used their own drafter and
+  engine. It is our tuned ThinkingCap build with a control vector, and Glimmer is
+  the uncensored edit, so neither row is the stock model.
+- One run per arm on short Python functions. Long agentic coding, tool use and
+  higher effort are untested, and are where a quantisation loss could still hide.
+
+Next, only if the prune is still wanted: a harder coding test on Q5_K_M and
+IQ3_S. No gap there means close this plan and publish the IQ3_S result instead.
 
 ## Sources
 

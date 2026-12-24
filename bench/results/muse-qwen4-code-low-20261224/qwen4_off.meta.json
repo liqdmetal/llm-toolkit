@@ -1,0 +1,10 @@
+{
+ "model": "qwen4-35b-a3b-tc-cvec-4kxl",
+ "served_port": 18451,
+ "template_kwargs": {
+  "enable_thinking": false
+ },
+ "max_tokens": 8192,
+ "limit": 0,
+ "ask": "Please provide a self-contained Python script that solves the following problem in a markdown code block:\n```python\n{}\n```"
+}
