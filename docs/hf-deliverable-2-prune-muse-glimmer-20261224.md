@@ -1,6 +1,6 @@
 # HF deliverable #2: code-preserving prune of Muse-Glimmer 1.5 30B
 
-Plan, 2026-12-24. Nothing here has been run. Every number is labelled
+Plan, 2026-12-24. No pruning or evaluation has been run. Every number is labelled
 **measured here**, **published** (someone else's card, not reproduced),
 **supplied** (from the brief, not re-checked) or **computed**.
 
@@ -215,14 +215,21 @@ because it takes the lane down. Keep `start.sh` untouched, use a separate
 
 Say on the card that vision and safety behaviour are untested unless we test them.
 
-## Owner decisions
+## Owner decisions (2026-12-24)
 
-1. **Which base to publish?** Recommended: Meta's stock 1.5. The lane runs an
-   uncensored edit that changes `down_proj` in all 52 layers, so a lane build
-   needs its own scores and refit; a stock mask cannot simply be copied over.
-2. **Is 3090 lane quality a goal worth the GPU time?** If only the 5090 matters,
-   the published evidence says to skip pruning and test IQ4_XS or Q6_K instead.
-3. **A window** for taking the 5090 lane down.
+1. **3090 lane quality is worth the GPU time:** yes. Arm F is the headline.
+2. **Base:** owner unsure, so the recommended default applies: Meta's stock 1.5,
+   revision `4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa`. Can change until scoring
+   starts. The uncensored edit changes `down_proj` in all 52 layers, so a lane
+   build needs its own scores and refit; a stock mask cannot be copied over.
+3. **Taking the 5090 lane down:** approved. Go through the lease queue, behind
+   the job already waiting, and queue only when a GPU step is ready to run:
+   a queued claim stops the lane's own lease from renewing.
+
+Disk on 2026-12-24: 139 GB free on the 5090's `/home` before the 59.6 GB base
+download, 1.1 TB free on the 3090's `/mnt/modellib`. Exports and cached
+activations that do not fit go to the latter. Host RAM on the 5090 is 60 GB, so
+layer streaming is required, not optional.
 
 ## Sources
 
