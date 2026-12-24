@@ -128,3 +128,37 @@ Harnesses left on the boxes: `bench_ab.py`, `bench_multi.py`, `bench_prefill.py`
 - The 3090 power-cap gain is **unmeasured** — the cap was left at 390 W.
 - Multi-prompt temp-0.7 figures are n=3 per kind; they detect big swings, not
   sub-5 % differences.
+
+## Update 2026-12-24: 5090 moved to IQ4_XS; 3090 found capped at 280 W
+
+Receipts: `bench/2026-12-24-muse-glimmer-iq4-switch.jsonl`. The two-stream and
+prefill rows below were printed by a one-off probe and are single runs.
+
+**5090.** Owner approved the switch from Q5_K_M after the
+[code baselines](hf-deliverable-2-prune-muse-glimmer-20261224.md) showed no
+measurable loss. All arms ran back to back at 262,144 tokens per slot:
+
+| | Q5_K_M | IQ4_XS (**live**) | IQ4_XS, 2 slots, `-ub 2048` (trial) |
+|---|---:|---:|---:|
+| VRAM used of 32,607 MiB | 29,538 | 25,140 | 28,630 (29,064 after load) |
+| fixed prompts, prose / code / math tok/s | 137 / 303 / 301 | 116 / 304 / 291 | 115 / 302 / 288 |
+| four coding prompts, one at a time | 228 tok/s | 237 | 250 |
+| same prompts, two at once, total | 228 tok/s | 243 | **354** |
+| prefill, 38k tokens | 3,799 tok/s | 4,307 | 4,544 |
+
+IQ4_XS gains memory and prefill; single-request decoding is roughly level. The
+8 % gain over the 540-task run did not show on the fixed prompts.
+
+Rollback: copy `start.sh.q5km-20261224` over `start.sh`, restart
+`muse-glimmer.service`. The two-slot trial is kept as `start.sh.iq4xs_np2`.
+
+**3090.** The 390 W figures above are out of date. The card is at **280 W**, set by
+`/usr/local/sbin/gpu-powercap.sh`, written on 2026-12-16 "to take strain off the
+PSU", the same evening the box logged seven boots in about an hour. Its unit
+is disabled, but user `a3090` ran the script by sudo 739 times between 15:38 and
+16:20 on 2026-12-24. Finding 3 ("one unspent lever") is withdrawn: **do not raise
+the limit until the PSU question is settled.**
+
+| | 390 W (Dec 23) | 280 W (Dec 24) | change |
+|---|---:|---:|---:|
+| prose / code / math tok/s | 58.8 / 158.9 / 134.0 | 50.1 / 136.8 / 113.8 | about -15 % |
