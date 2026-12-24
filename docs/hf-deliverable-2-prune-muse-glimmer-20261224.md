@@ -1,6 +1,6 @@
 # HF deliverable #2: code-preserving prune of Muse-Glimmer 1.5 30B
 
-Plan, 2026-12-24. No pruning or evaluation has been run. Every number is labelled
+Plan, 2026-12-24. No pruning or quality evaluation has been run. Every number is labelled
 **measured here**, **published** (someone else's card, not reproduced),
 **supplied** (from the brief, not re-checked) or **computed**.
 
@@ -230,6 +230,34 @@ Disk on 2026-12-24: 139 GB free on the 5090's `/home` before the 59.6 GB base
 download, 1.1 TB free on the 3090's `/mnt/modellib`. Exports and cached
 activations that do not fit go to the latter. Host RAM on the 5090 is 60 GB, so
 layer streaming is required, not optional.
+
+## Progress
+
+**Stage 0, first half: passed (2026-12-24).** Measured on the 5090, all files in
+`/home/muse-prune`.
+
+- Base weights downloaded at the pinned revision. All 13 LFS files (12 weight
+  shards and the tokenizer) match Hugging Face's SHA-256 values.
+- llama.cpp b13638 (`cbe12fc`) built with and without the per-layer-width patch.
+- Greedy parity on the unpruned uncensored Q5_K_M: 8 fixed prompts, 256 tokens
+  each, 16,384 context, q8_0 KV.
+
+| comparison | identical outputs |
+|---|---:|
+| unpatched, run twice | 8 of 8 |
+| lane's release binary vs unpatched build | 8 of 8 |
+| **unpatched vs patched** | **8 of 8** |
+| **unpatched vs patched, DFlash-2 drafter on** | **8 of 8** |
+
+A first run gave the same table but was void: the binaries carry an RPATH to
+`build/bin`, so both arms loaded the unpatched library. The harness now fails if
+an arm maps a library outside its own folder. This shows the patch is harmless on
+unpruned files; loading a file with per-layer widths is still untested.
+
+Turning the drafter on changes the text on 6 of 8 prompts, in both builds.
+**Every arm in a comparison must therefore use the same drafter setting.**
+
+Next: baseline HumanEval+ and MBPP+ for unpruned Q5_K_M, IQ4_XS and IQ3_S.
 
 ## Sources
 
