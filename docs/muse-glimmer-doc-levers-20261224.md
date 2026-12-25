@@ -291,21 +291,86 @@ effort.
 **Read-out:** `medium` is a sound local-check default on this evidence: 6.8–7.9 s
 on clean packets, 7.5 s and catches the injected error; `low` also caught it at
 4.5 s; `high` costs 15–34 s for no demonstrated accuracy gain. `xhigh` (100 s+ in
-production) is not worth keeping. Harness tools remain at `medium`; comparing
-`high` on a real tool loop, the 5090 lane, lane-gate, sampling A/B and vision are
-still open.
+production) is not worth keeping on 3090 evidence; probe run 2 on the 5090 puts
+`xhigh` at 15.1 s, still 7x slower than `medium` (2.18 s) for the same fix.
+Harness tools remain at `medium`. Vision is still open.
+
+## Probe run 2 — 5090 IQ4_XS, 2026-12-24 19:16 MST
+
+The 5090 lane came back active (`muse-glimmer.service`, IQ4_XS, DFlash-2,
+262,144 ctx) and idle. All requests below used `custom:q38` while the lane was
+between narrator ticks; no lane was restarted. Template and parser are the same
+llama.cpp b13638 as the 3090.
+
+### Effort placement and tool loop (5090)
+
+| request | finish | wall | completion tokens | reasoning chars | content chars |
+|---|---|---|---|---|---|
+| turn 1, `medium` | `tool_calls` | 0.83 s | 190 | 431 | 52 |
+| turn 2 replay, `medium` | `stop` | 0.18 s | 34 | 7 | 61 |
+| turn 1, `high` | `tool_calls` | 1.41 s | 308 | 955 | 48 |
+| turn 2 replay, `high` | `stop` | 0.33 s | 51 | 69 | 61 |
+
+Both efforts returned two valid calls (`get_weather{"city":"Edmonton"}`,
+`get_time{"timezone":"Winnipeg"}`), no markers in `content`, and the same folded
+commentary sentence (“Checking Edmonton weather and Winnipeg time…”) in `content`
+alongside the calls. Replaying `reasoning_content` and `tool_calls` produced the
+clean two-line final answer. `medium` is enough for the harness loop; `high`
+costs 1.7x wall and 2.2x reasoning chars for the same result. A direct
+`/apply-template` check on 5090 matches the 3090 table: top-level and kwargs effort
+both render `8/32/256/512`, absent renders 512.
+
+### Local check effort (5090)
+
+| packet | effort | wall | completion tokens | reasoning chars | finish | changed |
+|---|---|---|---|---|---|---|
+| 13,843 chars, 5 sentences | low | 2.12 s | 128 | 368 | stop | yes (5→4) |
+| | medium | 3.77 s | 443 | 1,664 | stop | yes (5→4) |
+| 12,559 chars, 7 sentences | low | 1.92 s | 142 | 317 | stop | yes (7→6) |
+| | medium | 3.16 s | 451 | 1,626 | stop | yes (7→6) |
+
+Injected false claim on the same 4,614-char packet used in run 1:
+
+| effort | wall | completion tokens | reasoning chars | result |
+|---|---|---|---|---|
+| low | 1.89 s | 196 | 640 | caught: false sentence dropped |
+| medium | 2.18 s | 365 | 1,237 | caught: false sentence dropped |
+| high | 8.12 s | 1,676 | 6,627 | caught: false sentence dropped |
+| xhigh | 15.10 s | 3,540 | 14,231 | caught: false sentence dropped |
+
+`medium` is 2.2 s and catches the error; `xhigh` costs 7x for the same outcome.
+The old production 111–147 s entries were therefore not a pure model-time cost —
+queueing or the old lane state was part of them — but `xhigh` still spends
+3,540 completion tokens where `medium` spends 365.
+
+### Sampling A/B (5090, low effort, one mutated packet × 3 seeds)
+
+Packet 4,614 chars with one digit changed (`21 of 21` → `12 of 21`), check run at
+`low`, seeds 1/2/3. Arm A = lane defaults (temperature 0.6 check, top_p 0.95,
+top_k 64, min_p 0.05 inherited); arm B = Meta defaults (temperature 1.0,
+top_p 0.95, top_k 64, min_p 0.0 sent explicitly):
+
+| arm | runs | wall | completion tokens | wrong phrase left | output |
+|---|---|---|---|---|---|
+| A, today | 3 seeds | 0.91–1.56 s | 216–221 | 0/3 | identical 946-char fix (restored `21 of 21`) |
+| B, Meta defaults | 3 seeds | 0.82–1.00 s | 224–249 | 0/3 | identical 946-char fix (restored `21 of 21`) |
+
+No accuracy or wall-time win for arm B; both repaired the claim identically, so
+the current sampling stays (Arm A; no explicit sampling fields). The narrator
+side of the A/B was not run — the check result alone does not justify a narrator
+change. Blind grading across more packets would be needed before preferring B.
 
 ## Proposal
 
-All three need GPU time through the lease, and items 1 and 3 need Rosetta edits or
-a separate test script. Status after the 2026-12-24 run:
+Status after the 2026-12-24 runs:
 
-### 1. Per-task `reasoning_effort`: STEP 1 DONE; PROBED ON 3090
+### 1. Per-task `reasoning_effort`: STEP 1 DONE; PROBED BOTH CARDS
 
 Rosetta changes are committed locally as `088f65c` in `C:/REPOS/rosetta`
-(checkout only; deployed copies not synced). Probe run 1 above covers local check
-`low`/`medium`/`high` on two saved packets plus an injected error; harness `high`
-comparison and a 5090 re-run remain.
+(checkout only; deployed copies not synced). Probe runs 1 and 2 cover local check
+`low`/`medium`/`high` on 3090 and 5090, including an injected error; the harness
+`high` comparison is done on 5090 and `medium` wins on cost; the 5090 re-run is done.
+`xhigh` is rejected as a default on both cards.
 
 Pass `effort` through `chat()` and set it on every path in section 1. Starting
 values to test:
@@ -321,29 +386,16 @@ Judge the local check on saved packets with blind grading: wrong statements per
 update, seconds per check, empty or cut-off replies. Keep `xhigh` if it is clearly
 more accurate and still fits the 240 s limit.
 
-### 2. One probe of `reasoning_content` separation: RUN ON 3090; 5090 PENDING
+### 2. One probe of `reasoning_content` separation: DONE ON BOTH LANES; lane-gate absent
 
-Plain chat at `low` is already covered, so aim at what is not. One short script, on
-each lane, direct and through lane-gate:
+The 3090 and 5090 probes agree: reasoning only in `reasoning_content`, calls only
+in `tool_calls`, no `<|` / `<atem:` markers, commentary folded into `content`.
+`lane-gate` has no implementation in either repo (only doc references), so the
+through-lane-gate leg cannot be run. One probe cannot give a leak rate.
 
-- a two-turn exchange with two tools, at `medium`, sending `reasoning_content` back;
-- the same request with effort at the top level and in `chat_template_kwargs`.
+### 3. Sampling A/B: DONE — NO WIN FOR META DEFAULTS
 
-Pass: reasoning only in `reasoning_content`, calls only in `tool_calls`, no `<|` or
-`<atem:` markers in `content`, and matching prompt token counts for the two effort
-forms. Record any commentary found in `content`. One probe can show a failure; it
-cannot give a leak rate.
-
-### 3. Sampling A/B: NOT YET RUN
-
-Same packets, same effort, on the narrator and the local check:
-
-| arm | temperature | top_p | top_k | min_p |
-|---|---|---|---|---|
-| A, today | 0.2 narrator, 0.6 check | 0.95 | 64 | 0.05 |
-| B, Meta defaults | 1.0 | 0.95 | 64 | 0 |
-
-Use at least three seeds per packet, since temperature 1.0 varies between runs.
-Grade blind on wrong statements and citation errors. Run it after item 1, because
-effort may change the result. If B wins, split temperature from `min_p` in a
-follow-up.
+Run on 5090, local check at `low`, one mutated packet × 3 seeds per arm: both
+arms caught and repaired the change identically (0/3 wrong left; same 946-char
+output), with no wall-time difference. Keep Arm A (today's sampling; no explicit
+sampling fields). The narrator side of the A/B was not run.
