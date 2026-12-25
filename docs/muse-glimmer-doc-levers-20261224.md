@@ -366,8 +366,9 @@ Status after the 2026-12-24 runs:
 
 ### 1. Per-task `reasoning_effort`: STEP 1 DONE; PROBED BOTH CARDS
 
-Rosetta changes are committed locally as `088f65c` in `C:/REPOS/rosetta`
-(checkout only; deployed copies not synced). Probe runs 1 and 2 cover local check
+Rosetta changes landed on `main` as `088f65c` (fallback compatibility `5d35b17`),
+pushed 2026-12-24; deployed copies in `AppData/Local/hermes/scripts` were synced
+and smoke-tested on the 5090 in a short maintenance window. Probe runs 1 and 2 cover local check
 `low`/`medium`/`high` on 3090 and 5090, including an injected error; the harness
 `high` comparison is done on 5090 and `medium` wins on cost; the 5090 re-run is done.
 `xhigh` is rejected as a default on both cards.
